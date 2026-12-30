@@ -260,6 +260,20 @@ class CaptureServicesAndPermissionsTest {
         assertTrue(sampled.contains("¥8.88"))
         assertTrue("Unrelated neighbor line must not be logged", !sampled.contains("无关的聊天文本"))
         assertTrue("Adjacent chat line with currency symbol must not be logged", !sampled.contains("转我¥20"))
+
+        // Split currency symbol & amount lines ("¥" + "0.01") must merge cleanly,
+        // while malformed comma-grouped numbers must NOT merge.
+        val mergedLines = AccessibilityNodeTextExtractor.mergeSplitCurrencyLines(
+            listOf("已发起转账", "¥", "0.01", "完成", "¥", "1,234.50", "¥", "1,,2", "¥", "12,")
+        )
+        assertEquals(listOf("已发起转账", "¥0.01", "完成", "¥1,234.50", "¥", "1,,2", "¥", "12,"), mergedLines)
+
+        // Probe allowlist strictly excludes chat/launcher UIs
+        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.framework.app.UIPageFragmentActivity"))
+        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI"))
+        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI"))
+        assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.LauncherUI"))
+        assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.chatting.variants.ChattingMainUI"))
     }
 
     @Test

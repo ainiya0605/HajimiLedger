@@ -63,13 +63,34 @@ object AccessibilityNodeTextExtractor {
         "^(?:微信零钱|零钱|零钱通|花呗|余额宝)$|^(?:支付|付款)方式\\s*[:：]|.{0,12}(?:储蓄卡|信用卡|借记卡)\\(\\d{4}\\)$"
     )
 
+    private val STANDALONE_SYMBOL_REGEX = Regex("^[¥￥$€£₩]$")
+    private val NUMERIC_AMOUNT_ONLY_REGEX = Regex("^(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,2})?$")
+
+    data class NodeProbeSnapshot(
+        val visitedNodes: Int,
+        val passwordNodesSkipped: Int,
+        val lines: List<String>
+    )
+
+    fun probeScreenNodes(root: AccessibilityNodeInfo?): NodeProbeSnapshot {
+        if (root == null) return NodeProbeSnapshot(0, 0, emptyList())
+        val rawLines = ArrayList<String>(32)
+        val counters = IntArray(2) // [0]=visited, [1]=passwordSkipped
+        collectVisibleLines(root, depth = 0, counters = counters, out = rawLines)
+        return NodeProbeSnapshot(
+            visitedNodes = counters[0],
+            passwordNodesSkipped = counters[1],
+            lines = mergeSplitCurrencyLines(rawLines)
+        )
+    }
+
     fun extractPaymentScreenText(root: AccessibilityNodeInfo?): String? {
         if (root == null) return null
-        val lines = ArrayList<String>(32)
-        val visitedCount = IntArray(1)
-        collectVisibleLines(root, depth = 0, visitedCount = visitedCount, out = lines)
-        if (lines.isEmpty()) return null
+        return extractPaymentScreenTextFromLines(probeScreenNodes(root).lines)
+    }
 
+    fun extractPaymentScreenTextFromLines(lines: List<String>): String? {
+        if (lines.isEmpty()) return null
         val hasCompletionHeader = lines.any { line ->
             line.length <= 40 &&
                 COMPLETION_MARKERS.any { line.contains(it) } &&
@@ -86,9 +107,10 @@ object AccessibilityNodeTextExtractor {
      */
     fun extractPaymentHintSample(root: AccessibilityNodeInfo?): String? {
         if (root == null) return null
-        val lines = ArrayList<String>(32)
-        val visitedCount = IntArray(1)
-        collectVisibleLines(root, depth = 0, visitedCount = visitedCount, out = lines)
+        return extractPaymentHintSampleFromLines(probeScreenNodes(root).lines)
+    }
+
+    fun extractPaymentHintSampleFromLines(lines: List<String>): String? {
         if (lines.isEmpty()) return null
 
         val hasStrictUiMarker = lines.any { it.length <= 40 && DIAGNOSTIC_STRICT_UI_REGEX.containsMatchIn(it) }
@@ -103,6 +125,27 @@ object AccessibilityNodeTextExtractor {
         return relevantLines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
+    internal fun mergeSplitCurrencyLines(rawLines: List<String>): List<String> {
+        if (rawLines.size < 2) return rawLines
+        val merged = ArrayList<String>(rawLines.size)
+        var i = 0
+        while (i < rawLines.size) {
+            val current = rawLines[i]
+            val next = rawLines.getOrNull(i + 1)
+            if (next != null &&
+                STANDALONE_SYMBOL_REGEX.matches(current) &&
+                NUMERIC_AMOUNT_ONLY_REGEX.matches(next)
+            ) {
+                merged.add(current + next)
+                i += 2
+            } else {
+                merged.add(current)
+                i += 1
+            }
+        }
+        return merged
+    }
+
     /**
      * Safely recycles a node on API 26–32 (no-op on API 33+).
      */
@@ -115,12 +158,16 @@ object AccessibilityNodeTextExtractor {
     private fun collectVisibleLines(
         node: AccessibilityNodeInfo,
         depth: Int,
-        visitedCount: IntArray,
+        counters: IntArray,
         out: MutableList<String>
     ) {
-        if (depth > MAX_DEPTH || visitedCount[0] >= MAX_NODES) return
-        if (node.isPassword || !node.isVisibleToUser) return
-        visitedCount[0] += 1
+        if (depth > MAX_DEPTH || counters[0] >= MAX_NODES) return
+        if (node.isPassword) {
+            counters[1] += 1
+            return
+        }
+        if (!node.isVisibleToUser) return
+        counters[0] += 1
 
         val text = node.text?.toString()?.trim().orEmpty()
         if (text.isNotEmpty() && (out.isEmpty() || out.last() != text)) {
@@ -134,10 +181,10 @@ object AccessibilityNodeTextExtractor {
 
         val childCount = node.childCount
         for (i in 0 until childCount) {
-            if (visitedCount[0] >= MAX_NODES) break
+            if (counters[0] >= MAX_NODES) break
             val child = node.getChild(i) ?: continue
             try {
-                collectVisibleLines(child, depth + 1, visitedCount, out)
+                collectVisibleLines(child, depth + 1, counters, out)
             } finally {
                 recycleSafely(child)
             }
