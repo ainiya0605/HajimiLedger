@@ -62,6 +62,7 @@ import com.hajimiledger.app.capture.CaptureOrchestrator
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppPreferencesStore
 import com.hajimiledger.app.data.AppThemeStyle
+import com.hajimiledger.app.data.BackgroundScaleMode
 import com.hajimiledger.app.data.InteractionMode
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.interaction.BookingNotificationManager
@@ -184,8 +185,7 @@ private fun SettingsOverviewContent(
     var showSetPinDialog by remember { mutableStateOf(false) }
     var enableLockAfterPinSet by remember { mutableStateOf(false) }
 
-    // Card opacity >= 0.90 over custom wallpaper for guaranteed readability
-    val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
+    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
     )
@@ -279,11 +279,26 @@ private fun SettingsOverviewContent(
     ) {
         // Unified page header ("设置")
         item {
-            Text(
-                text = "设置",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            if (hajimiColors.hasCustomBackground) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "设置",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "设置",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         // 2×2 Theme Swatch Preview Cards + Local Custom Background Image
@@ -378,12 +393,22 @@ private fun SettingsOverviewContent(
                     }
 
                     if (prefs.customBackgroundPath != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (mode in BackgroundScaleMode.entries) {
+                                FilterChip(
+                                    selected = prefs.customBackgroundScaleMode == mode,
+                                    onClick = { scope.launch { preferencesStore.setCustomBackgroundScaleMode(mode) } },
+                                    label = { Text(mode.displayName) }
+                                )
+                            }
+                        }
+
                         var overlaySlider by remember(prefs.customBackgroundOverlayPercent) {
                             mutableFloatStateOf(prefs.customBackgroundOverlayPercent.toFloat())
                         }
                         Column {
                             Text(
-                                text = "背景柔和遮罩浓度：${overlaySlider.roundToInt()}%（越高文字越清晰）",
+                                text = "背景遮罩浓度：${overlaySlider.roundToInt()}%（越低图片越清晰）",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -396,6 +421,27 @@ private fun SettingsOverviewContent(
                                     }
                                 },
                                 valueRange = AppPreferences.MIN_BG_OVERLAY_PERCENT.toFloat()..AppPreferences.MAX_BG_OVERLAY_PERCENT.toFloat()
+                            )
+                        }
+
+                        var cardOpacitySlider by remember(prefs.customBackgroundCardOpacityPercent) {
+                            mutableFloatStateOf(prefs.customBackgroundCardOpacityPercent.toFloat())
+                        }
+                        Column {
+                            Text(
+                                text = "卡片不透明度：${cardOpacitySlider.roundToInt()}%（越低越能透出图片）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = cardOpacitySlider,
+                                onValueChange = { value -> cardOpacitySlider = value },
+                                onValueChangeFinished = {
+                                    scope.launch {
+                                        preferencesStore.setCustomBackgroundCardOpacityPercent(cardOpacitySlider.roundToInt())
+                                    }
+                                },
+                                valueRange = AppPreferences.MIN_CARD_OPACITY_PERCENT.toFloat()..AppPreferences.MAX_CARD_OPACITY_PERCENT.toFloat()
                             )
                         }
                     }
@@ -689,15 +735,15 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.0"
+                    val vName = pkgInfo.versionName ?: "0.2.2"
                     val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         pkgInfo.longVersionCode
                     } else {
                         @Suppress("DEPRECATION")
                         pkgInfo.versionCode.toLong()
                     }
-                    "基米记米 v$vName ($vCode) · 纯本地离线版"
-                }.getOrDefault("基米记米 · 纯本地离线版")
+                    "v$vName ($vCode)"
+                }.getOrDefault("v0.2.2")
             }
             Column(
                 modifier = Modifier
@@ -713,7 +759,7 @@ private fun SettingsOverviewContent(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "作者：不安分的小黑山羊 · 图标插画：@hhxk233（已获授权）",
+                    text = "作者：不安分的小黑山羊",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -1008,7 +1054,7 @@ private fun ExchangeRatesSubScreen(
     var editingCurrency by remember { mutableStateOf<CurrencySpec?>(null) }
 
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f)
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = hajimiColors.cardOpacity)
     )
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1130,7 +1176,7 @@ private fun MerchantRulesSubScreen(
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
 
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f)
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = hajimiColors.cardOpacity)
     )
 
     Column(modifier = modifier.fillMaxSize()) {

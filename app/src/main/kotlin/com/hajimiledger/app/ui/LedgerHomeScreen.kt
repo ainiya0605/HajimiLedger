@@ -154,7 +154,7 @@ fun LedgerHomeScreen(
     }
     val dateFormatter = remember { DateTimeFormatter.ofPattern("MM月dd日") }
 
-    val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
+    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
     )
@@ -167,60 +167,80 @@ fun LedgerHomeScreen(
     ) {
         // Unified page header ("明细") + subtle brand label + clickable privacy badge
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            val headerContent: @Composable () -> Unit = {
+                Column(
+                    modifier = if (hajimiColors.hasCustomBackground) {
+                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    } else {
+                        Modifier
+                    },
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "明细",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "基米记米",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { showPrivacyInfo = true }
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = HajimiIcons.Shield,
-                                contentDescription = "零网络权限说明",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(14.dp)
+                            Text(
+                                text = "明细",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "零网络权限",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                text = "基米记米",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 3.dp)
                             )
                         }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showPrivacyInfo = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = HajimiIcons.Shield,
+                                    contentDescription = "零网络权限说明",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "零网络权限",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                     }
-                }
 
-                MonthSwitcherRow(
-                    selectedMonth = selectedMonth,
-                    onChangeMonth = onChangeMonth
-                )
+                    MonthSwitcherRow(
+                        selectedMonth = selectedMonth,
+                        onChangeMonth = onChangeMonth
+                    )
+                }
+            }
+            if (hajimiColors.hasCustomBackground) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    headerContent()
+                }
+            } else {
+                headerContent()
             }
         }
 

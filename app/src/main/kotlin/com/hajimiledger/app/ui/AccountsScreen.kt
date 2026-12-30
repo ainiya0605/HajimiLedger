@@ -108,7 +108,7 @@ fun AccountsScreen(
 
     var showCreateDialog by remember { mutableStateOf(false) }
 
-    val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
+    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
     )
@@ -121,11 +121,26 @@ fun AccountsScreen(
     ) {
         // Unified page header ("账户")
         item {
-            Text(
-                text = "账户",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            if (hajimiColors.hasCustomBackground) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "账户",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "账户",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         // Net Worth Hero Card
@@ -416,7 +431,7 @@ private fun AccountDetailView(
     var showEditDialog by remember { mutableStateOf(false) }
     var showCalibrateDialog by remember { mutableStateOf(false) }
 
-    val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
+    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
     )

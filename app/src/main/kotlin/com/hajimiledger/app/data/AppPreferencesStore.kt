@@ -39,6 +39,15 @@ class AppPreferencesStore(
                 AppPreferences.MIN_BG_OVERLAY_PERCENT,
                 AppPreferences.MAX_BG_OVERLAY_PERCENT
             )
+        val bgScaleMode = prefs[KEY_CUSTOM_BG_SCALE_MODE]
+            ?.let { raw -> BackgroundScaleMode.entries.firstOrNull { it.name == raw } }
+            ?: BackgroundScaleMode.FIT
+        val cardOpacity = (prefs[KEY_CUSTOM_BG_CARD_OPACITY_PERCENT]
+            ?: AppPreferences.DEFAULT_CARD_OPACITY_PERCENT)
+            .coerceIn(
+                AppPreferences.MIN_CARD_OPACITY_PERCENT,
+                AppPreferences.MAX_CARD_OPACITY_PERCENT
+            )
         val lockTimeout = (prefs[KEY_APP_LOCK_TIMEOUT_MINUTES] ?: 0).coerceIn(0, 60)
         AppPreferences(
             autoCaptureEnabled = prefs[KEY_AUTO_CAPTURE_ENABLED] ?: true,
@@ -48,6 +57,8 @@ class AppPreferencesStore(
             useDynamicColor = prefs[KEY_USE_DYNAMIC_COLOR] ?: false,
             customBackgroundPath = prefs[KEY_CUSTOM_BG_PATH]?.takeIf { it.isNotBlank() },
             customBackgroundOverlayPercent = bgOverlay,
+            customBackgroundScaleMode = bgScaleMode,
+            customBackgroundCardOpacityPercent = cardOpacity,
             bankDiscoveryTipDismissed = prefs[KEY_BANK_DISCOVERY_TIP_DISMISSED] ?: false,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
             appLockUseBiometric = prefs[KEY_APP_LOCK_USE_BIOMETRIC] ?: true,
@@ -99,6 +110,18 @@ class AppPreferencesStore(
         dataStore.edit { it[KEY_CUSTOM_BG_OVERLAY_PERCENT] = clamped }
     }
 
+    suspend fun setCustomBackgroundScaleMode(mode: BackgroundScaleMode) {
+        dataStore.edit { it[KEY_CUSTOM_BG_SCALE_MODE] = mode.name }
+    }
+
+    suspend fun setCustomBackgroundCardOpacityPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            AppPreferences.MIN_CARD_OPACITY_PERCENT,
+            AppPreferences.MAX_CARD_OPACITY_PERCENT
+        )
+        dataStore.edit { it[KEY_CUSTOM_BG_CARD_OPACITY_PERCENT] = clamped }
+    }
+
     suspend fun setBankDiscoveryTipDismissed(dismissed: Boolean) {
         dataStore.edit { it[KEY_BANK_DISCOVERY_TIP_DISMISSED] = dismissed }
     }
@@ -137,6 +160,8 @@ class AppPreferencesStore(
         private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         private val KEY_CUSTOM_BG_PATH = stringPreferencesKey("custom_bg_path")
         private val KEY_CUSTOM_BG_OVERLAY_PERCENT = intPreferencesKey("custom_bg_overlay_percent")
+        private val KEY_CUSTOM_BG_SCALE_MODE = stringPreferencesKey("custom_bg_scale_mode")
+        private val KEY_CUSTOM_BG_CARD_OPACITY_PERCENT = intPreferencesKey("custom_bg_card_opacity_percent")
         private val KEY_BANK_DISCOVERY_TIP_DISMISSED = booleanPreferencesKey("bank_discovery_tip_dismissed")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_APP_LOCK_USE_BIOMETRIC = booleanPreferencesKey("app_lock_use_biometric")

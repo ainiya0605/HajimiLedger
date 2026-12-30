@@ -29,7 +29,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppThemeStyle
+import com.hajimiledger.app.data.BackgroundScaleMode
 
 @Immutable
 data class HajimiExtendedColors(
@@ -39,7 +41,8 @@ data class HajimiExtendedColors(
     val warningContainer: Color,
     val onWarningContainer: Color,
     val chartPalette: List<Color>,
-    val hasCustomBackground: Boolean = false
+    val hasCustomBackground: Boolean = false,
+    val cardOpacity: Float = 1f
 )
 
 val LocalHajimiColors = staticCompositionLocalOf {
@@ -264,9 +267,18 @@ fun HajimiLedgerTheme(
     themeStyle: AppThemeStyle = AppThemeStyle.WARM_CREAM,
     useDynamicColor: Boolean = false,
     hasCustomBackground: Boolean = false,
+    cardOpacityPercent: Int = AppPreferences.DEFAULT_CARD_OPACITY_PERCENT,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val resolvedCardOpacity = if (hasCustomBackground) {
+        cardOpacityPercent.coerceIn(
+            AppPreferences.MIN_CARD_OPACITY_PERCENT,
+            AppPreferences.MAX_CARD_OPACITY_PERCENT
+        ) / 100f
+    } else {
+        1f
+    }
     val colorScheme = when (themeStyle) {
         AppThemeStyle.WARM_CREAM -> WarmCreamScheme
         AppThemeStyle.MATERIAL_YOU -> {
@@ -291,7 +303,8 @@ fun HajimiLedgerTheme(
                 Color(0xFFC26D3A), Color(0xFFD9902B), Color(0xFF4D8B55),
                 Color(0xFF8C6D62), Color(0xFFC99562), Color(0xFF6B705C)
             ),
-            hasCustomBackground = hasCustomBackground
+            hasCustomBackground = hasCustomBackground,
+            cardOpacity = resolvedCardOpacity
         )
         AppThemeStyle.MATERIAL_YOU -> HajimiExtendedColors(
             expenseText = Color(0xFFB3261E),
@@ -303,7 +316,8 @@ fun HajimiLedgerTheme(
                 Color(0xFF6750A4), Color(0xFF386A20), Color(0xFF0061A4),
                 Color(0xFFB3261E), Color(0xFF7D5260), Color(0xFF006A6A)
             ),
-            hasCustomBackground = hasCustomBackground
+            hasCustomBackground = hasCustomBackground,
+            cardOpacity = resolvedCardOpacity
         )
         AppThemeStyle.MINIMAL_WHITE -> HajimiExtendedColors(
             expenseText = Color(0xFF111827),
@@ -315,7 +329,8 @@ fun HajimiLedgerTheme(
                 Color(0xFF18181B), Color(0xFF059669), Color(0xFF2563EB),
                 Color(0xFFD97706), Color(0xFF6B7280), Color(0xFF0891B2)
             ),
-            hasCustomBackground = hasCustomBackground
+            hasCustomBackground = hasCustomBackground,
+            cardOpacity = resolvedCardOpacity
         )
         AppThemeStyle.AMOLED_DARK -> HajimiExtendedColors(
             expenseText = Color(0xFFFB7185),
@@ -327,7 +342,8 @@ fun HajimiLedgerTheme(
                 Color(0xFF2DD4BF), Color(0xFF60A5FA), Color(0xFFFB7185),
                 Color(0xFFFBBF24), Color(0xFF818CF8), Color(0xFF34D399)
             ),
-            hasCustomBackground = hasCustomBackground
+            hasCustomBackground = hasCustomBackground,
+            cardOpacity = resolvedCardOpacity
         )
     }
 
@@ -348,6 +364,7 @@ fun HajimiLedgerTheme(
 fun HajimiWallpaperBox(
     customBackgroundPath: String?,
     overlayPercent: Int,
+    scaleMode: BackgroundScaleMode = BackgroundScaleMode.FIT,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -357,7 +374,14 @@ fun HajimiWallpaperBox(
         wallpaperBitmap = CustomBackgroundStorage.loadBitmapSafely(customBackgroundPath)?.asImageBitmap()
     }
 
-    val scrimAlpha = (overlayPercent.coerceIn(30, 92) / 100f)
+    val scrimAlpha = (overlayPercent.coerceIn(
+        AppPreferences.MIN_BG_OVERLAY_PERCENT,
+        AppPreferences.MAX_BG_OVERLAY_PERCENT
+    ) / 100f)
+    val contentScale = when (scaleMode) {
+        BackgroundScaleMode.FIT -> ContentScale.Fit
+        BackgroundScaleMode.CROP -> ContentScale.Crop
+    }
 
     Box(
         modifier = modifier
@@ -368,14 +392,16 @@ fun HajimiWallpaperBox(
             Image(
                 bitmap = bmp,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
-            )
+            if (scrimAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
+                )
+            }
         }
         content()
     }

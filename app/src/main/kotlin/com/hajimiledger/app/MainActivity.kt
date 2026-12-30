@@ -148,7 +148,8 @@ class MainActivity : ComponentActivity() {
             HajimiLedgerTheme(
                 themeStyle = prefs.themeStyle,
                 useDynamicColor = prefs.useDynamicColor,
-                hasCustomBackground = prefs.customBackgroundPath != null
+                hasCustomBackground = prefs.customBackgroundPath != null,
+                cardOpacityPercent = prefs.customBackgroundCardOpacityPercent
             ) {
                 if (lockActive && isLocked) {
                     AppLockScreen(
@@ -159,7 +160,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HajimiWallpaperBox(
                         customBackgroundPath = prefs.customBackgroundPath,
-                        overlayPercent = prefs.customBackgroundOverlayPercent
+                        overlayPercent = prefs.customBackgroundOverlayPercent,
+                        scaleMode = prefs.customBackgroundScaleMode
                     ) {
                         Scaffold(
                             modifier = Modifier.fillMaxSize(),

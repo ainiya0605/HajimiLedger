@@ -95,10 +95,14 @@ class Phase5AnalyticsAndThemeTest {
             assertEquals("/data/user/0/com.hajimiledger/files/custom_bg_1.jpg", updated.customBackgroundPath)
             assertEquals(AppPreferences.MAX_BG_OVERLAY_PERCENT, updated.customBackgroundOverlayPercent)
 
-            store.setCustomBackgroundOverlayPercent(5)
+            store.setCustomBackgroundOverlayPercent(-5)
+            store.setCustomBackgroundScaleMode(com.hajimiledger.app.data.BackgroundScaleMode.CROP)
+            store.setCustomBackgroundCardOpacityPercent(10)
             store.setCustomBackgroundPath(null)
             val reset = store.preferencesFlow.first()
             assertEquals(AppPreferences.MIN_BG_OVERLAY_PERCENT, reset.customBackgroundOverlayPercent)
+            assertEquals(com.hajimiledger.app.data.BackgroundScaleMode.CROP, reset.customBackgroundScaleMode)
+            assertEquals(AppPreferences.MIN_CARD_OPACITY_PERCENT, reset.customBackgroundCardOpacityPercent)
             assertNull(reset.customBackgroundPath)
         } finally {
             scope.cancel()

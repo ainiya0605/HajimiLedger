@@ -29,6 +29,11 @@ enum class AppThemeStyle(
     AMOLED_DARK("极客暗夜深色", "深邃暗黑 · OLED 省电护眼", true)
 }
 
+enum class BackgroundScaleMode(val displayName: String) {
+    FIT("完整显示"),
+    CROP("铺满屏幕")
+}
+
 data class AppPreferences(
     val autoCaptureEnabled: Boolean = true,
     val interactionMode: InteractionMode = InteractionMode.SILENT_AUTO_BOOK,
@@ -37,6 +42,8 @@ data class AppPreferences(
     val useDynamicColor: Boolean = false,
     val customBackgroundPath: String? = null,
     val customBackgroundOverlayPercent: Int = DEFAULT_BG_OVERLAY_PERCENT,
+    val customBackgroundScaleMode: BackgroundScaleMode = BackgroundScaleMode.FIT,
+    val customBackgroundCardOpacityPercent: Int = DEFAULT_CARD_OPACITY_PERCENT,
     val bankDiscoveryTipDismissed: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockUseBiometric: Boolean = true,
@@ -48,9 +55,12 @@ data class AppPreferences(
         const val MIN_FLOATING_COUNTDOWN_SECONDS: Int = 3
         const val MAX_FLOATING_COUNTDOWN_SECONDS: Int = 30
         const val DEFAULT_FLOATING_COUNTDOWN_SECONDS: Int = 8
-        const val MIN_BG_OVERLAY_PERCENT: Int = 30
-        const val MAX_BG_OVERLAY_PERCENT: Int = 92
-        const val DEFAULT_BG_OVERLAY_PERCENT: Int = 74
+        const val MIN_BG_OVERLAY_PERCENT: Int = 0
+        const val MAX_BG_OVERLAY_PERCENT: Int = 90
+        const val DEFAULT_BG_OVERLAY_PERCENT: Int = 45
+        const val MIN_CARD_OPACITY_PERCENT: Int = 40
+        const val MAX_CARD_OPACITY_PERCENT: Int = 96
+        const val DEFAULT_CARD_OPACITY_PERCENT: Int = 85
     }
 }
 
