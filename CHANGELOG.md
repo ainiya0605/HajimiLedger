@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本号（Semantic Versioning）规范。
 
+## [0.3.6] - 2026-12-31
+
+### 修复微信 8.0+ / 双开微信无障碍返回空树（`nodes=1, childCount=0`）
+- **核心修复**：在 `accessibility_service_config.xml` 中补充 **`flagIncludeNotImportantViews`**，解决微信 8.0+ 将转账/红包/支付页容器标记为 `notImportantForAccessibility` 后系统向无障碍服务隐藏整个子树的问题。
+- **探针补充**：`ACC_PROBE` 增加根节点的 `kids` 与 `rc`（根节点类名）信息，用于一眼验证子树是否成功展开。
+
 ## [0.3.5] - 2026-12-31
 
 ### 修复 ColorOS 14 / 双开微信根节点误判不可见导致扫描为 0 的问题

@@ -186,9 +186,11 @@ class LedgerAccessibilityService : AccessibilityService() {
         val activeRoot = rootInActiveWindow
         if (activeRoot != null) {
             try {
+                val rootCls = activeRoot.className?.toString().orEmpty()
+                val rootKids = activeRoot.childCount
                 val snapshot = AccessibilityNodeTextExtractor.probeScreenNodes(activeRoot)
                 if (shouldProbe) {
-                    logPaymentProbe(app, pkg, effectiveClass, src = "active", rootNull = false, probe = snapshot, elapsedMs = elapsedMs)
+                    logPaymentProbe(app, pkg, effectiveClass, src = "active(kids=$rootKids,rc=$rootCls)", rootNull = false, probe = snapshot, elapsedMs = elapsedMs)
                 }
                 val matched = AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(snapshot.lines)
                 if (matched != null) return RootExtractionResult(matched, matched)
