@@ -13,6 +13,12 @@ import com.hajimiledger.core.parser.SupportedPackages
 private fun parseUnionPayEvent(event: RawCaptureEvent, ruleId: String, requireStrongHeader: Boolean): ParsedTransactionCandidate? {
     val combined = "${event.title}\n${event.text}"
     if (requireStrongHeader) {
+        if (AccessibilityReceiptScreenGuard.isNonReceiptListOrChatScreen(
+                bodyLines = event.text.lines(),
+                title = event.title,
+                packageName = event.packageName
+            )
+        ) return null
         val hasStrong = combined.contains("支付成功") ||
             combined.contains("付款成功") ||
             combined.contains("交易成功") ||
@@ -149,7 +155,13 @@ private fun parseEcommerceEvent(
         combined.contains("成功付款")
 
     if (requireStrongHeader) {
-        // Guard against product listing or order-list tabs accidentally matching loose words.
+        // Guard against product listing, message center, chat feed, or order-list tabs.
+        if (AccessibilityReceiptScreenGuard.isNonReceiptListOrChatScreen(
+                bodyLines = event.text.lines(),
+                title = event.title,
+                packageName = event.packageName
+            )
+        ) return null
         if (!hasStrongRefundHeader && !hasStrongExpenseHeader) return null
     }
 

@@ -992,5 +992,79 @@ class CaptureParserEngineTest {
             )
         )
         assertTrue("Zero-yuan refund must not book original payment, got $zeroRefund", zeroRefund !is ParseOutcome.Matched)
+
+        // PDD message center ("交易通知" + "拍照搜索" + SKU "白色" + historical refund) MUST NOT trigger on Accessibility
+        val pddMsgList = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "交易通知",
+                "拍照搜索\n交易通知\n退款成功\n白色\n¥3.60\n微信零钱"
+            )
+        )
+        assertTrue("PDD message center must stay Unmatched on Accessibility, got $pddMsgList", pddMsgList is ParseOutcome.Unmatched)
+
+        // Repeated identical completion headers on a history/feed screen MUST be rejected
+        val pddMultiHistory = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "退款成功\n¥3.60\n退款成功\n¥1.00"
+            )
+        )
+        assertTrue("Multi-card refund history must stay Unmatched on Accessibility, got $pddMultiHistory", pddMultiHistory is ParseOutcome.Unmatched)
+
+        // Order-list tab bar screen MUST be rejected even with a strong completion line
+        val orderTabs = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "待付款\n待发货\n待收货\n退款成功\n¥19.90"
+            )
+        )
+        assertTrue("Order-list tab screen must not match on Accessibility, got $orderTabs", orderTabs !is ParseOutcome.Matched)
+
+        // Genuine live PDD refund notification with "交易通知" title MUST still match
+        val pddNotif = assertMatched(
+            notif(
+                SupportedPackages.PDD,
+                "交易通知",
+                "退款成功：退款金额¥3.60，已原路退回微信零钱"
+            )
+        )
+        assertEquals(TransactionType.REFUND, pddNotif.type)
+        assertEquals(360L, pddNotif.originalAmountMinor)
+
+        // Mixed-title multi-card refund history MUST also be rejected
+        val mixedHistory = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "退款成功\n¥3.60\n退款已到账\n¥1.00"
+            )
+        )
+        assertTrue("Mixed-title refund history must stay Unmatched, got $mixedHistory", mixedHistory is ParseOutcome.Unmatched)
+
+        // Genuine completion page with CTA buttons like "查看我的订单" / "申请退款/售后" and color-word merchant MUST still match
+        val liveWithCta = assertMatched(
+            acc(
+                SupportedPackages.TAOBAO,
+                "下单成功",
+                "下单成功\n小白色彩旗舰店\n¥45.00\n查看我的订单\n申请退款/售后"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, liveWithCta.type)
+        assertEquals(4_500L, liveWithCta.originalAmountMinor)
+        assertEquals("小白色彩旗舰店", liveWithCta.merchantNormalized)
+
+        // Single receipt where parent & child nodes both expose "退款成功" (only 1 amount) MUST still match
+        val dupNodeSingleReceipt = assertMatched(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "退款成功\n小白色彩旗舰店\n¥9.90\n退款成功"
+            )
+        )
+        assertEquals(TransactionType.REFUND, dupNodeSingleReceipt.type)
+        assertEquals(990L, dupNodeSingleReceipt.originalAmountMinor)
     }
 }

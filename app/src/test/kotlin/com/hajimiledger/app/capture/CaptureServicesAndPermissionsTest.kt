@@ -311,6 +311,19 @@ class CaptureServicesAndPermissionsTest {
                 SupportedPackages.UNIONPAY
             )
         )
+        // PDD message center / multi-card history must be rejected before entering session tracker
+        assertNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf("交易通知", "拍照搜索", "退款成功", "白色", "¥3.60"),
+                SupportedPackages.PDD
+            )
+        )
+        assertNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf("退款成功", "¥3.60", "退款成功", "¥1.00"),
+                SupportedPackages.PDD
+            )
+        )
     }
 
     @Test

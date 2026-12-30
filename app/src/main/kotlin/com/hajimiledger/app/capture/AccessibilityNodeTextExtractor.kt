@@ -1,7 +1,7 @@
 package com.hajimiledger.app.capture
 
 import android.view.accessibility.AccessibilityNodeInfo
-import com.hajimiledger.core.parser.SupportedPackages
+import com.hajimiledger.core.parser.rules.AccessibilityReceiptScreenGuard
 
 /**
  * Privacy-hardened, bounded DFS extractor for payment-completion screens (SPEC.md §4.1 & §6.2):
@@ -41,44 +41,10 @@ object AccessibilityNodeTextExtractor {
         "交易成功"
     )
 
-    private val UNIONPAY_COMPLETION_MARKERS: List<String> = listOf(
-        "支付成功",
-        "付款成功",
-        "交易成功",
-        "消费成功",
-        "扣款成功",
-        "收款成功",
-        "退款成功",
-        "已退款",
-        "已原路退回"
-    )
-
-    private val ECOMMERCE_COMPLETION_MARKERS: List<String> = listOf(
-        "支付成功",
-        "付款成功",
-        "下单成功",
-        "扣款成功",
-        "买家已付款",
-        "交易成功",
-        "成功付款",
-        "退款成功",
-        "退款已到账",
-        "已原路退回",
-        "退款完成"
-    )
-
-    private fun completionMarkersFor(packageName: String?): List<String> = when {
-        packageName == SupportedPackages.UNIONPAY -> UNIONPAY_COMPLETION_MARKERS
-        packageName != null && (
-            packageName in SupportedPackages.MEITUAN_PACKAGES ||
-                packageName == SupportedPackages.JD ||
-                packageName == SupportedPackages.PDD ||
-                packageName in SupportedPackages.DOUYIN_PACKAGES ||
-                packageName in SupportedPackages.TAOBAO_PACKAGES ||
-                packageName in SupportedPackages.OTHER_ECOMMERCE_PACKAGES
-            ) -> ECOMMERCE_COMPLETION_MARKERS
-        else -> WALLET_COMPLETION_MARKERS
-    }
+    private fun completionMarkersFor(packageName: String?): List<String> =
+        AccessibilityReceiptScreenGuard.completionMarkersFor(packageName).ifEmpty {
+            WALLET_COMPLETION_MARKERS
+        }
 
     private val NON_HEADER_CONDITIONAL_PHRASES: List<String> = listOf(
         "支付成功后",
@@ -135,6 +101,11 @@ object AccessibilityNodeTextExtractor {
 
     fun extractPaymentScreenTextFromLines(lines: List<String>, packageName: String? = null): String? {
         if (lines.isEmpty()) return null
+        if (AccessibilityReceiptScreenGuard.isShoppingOrUnionPayPackage(packageName) &&
+            AccessibilityReceiptScreenGuard.isNonReceiptListOrChatScreen(lines, packageName = packageName)
+        ) {
+            return null
+        }
         val markers = completionMarkersFor(packageName)
         val hasCompletionHeader = lines.any { line ->
             line.length <= 40 &&
