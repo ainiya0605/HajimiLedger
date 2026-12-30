@@ -12,8 +12,12 @@ enum class AccountType {
     ALIPAY,
     DEBIT_CARD,
     CREDIT_CARD,
+    LIABILITY,
     CASH,
-    OTHER
+    OTHER;
+
+    val isLiability: Boolean
+        get() = this == CREDIT_CARD || this == LIABILITY
 }
 
 enum class CategoryKind {

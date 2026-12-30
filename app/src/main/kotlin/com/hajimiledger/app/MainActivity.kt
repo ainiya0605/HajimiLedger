@@ -2,22 +2,30 @@ package com.hajimiledger.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,15 +35,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.interaction.BookingNotificationManager
 import com.hajimiledger.app.ui.AccountsScreen
+import com.hajimiledger.app.ui.AppLockScreen
 import com.hajimiledger.app.ui.LedgerHomeScreen
 import com.hajimiledger.app.ui.ManualTransactionDialog
 import com.hajimiledger.app.ui.SettingsScreen
 import com.hajimiledger.app.ui.SettingsSubPage
 import com.hajimiledger.app.ui.StatsScreen
 import com.hajimiledger.app.ui.TransactionQuickEditDialog
+import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.HajimiLedgerTheme
 import com.hajimiledger.app.ui.theme.HajimiWallpaperBox
 import com.hajimiledger.core.model.TransactionType
@@ -48,10 +62,15 @@ class MainActivity : ComponentActivity() {
         private set
     internal var settingsSubPage by mutableStateOf(SettingsSubPage.OVERVIEW)
         private set
+    internal var selectedAccountDetailId by mutableStateOf<Long?>(null)
+        private set
     internal var editingTransactionId by mutableStateOf<Long?>(null)
         private set
     internal var manualEntryInitialType by mutableStateOf<TransactionType?>(null)
         private set
+
+    private var lastStoppedAtMs: Long = 0L
+    private var initialLockEvaluated: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,7 +83,54 @@ class MainActivity : ComponentActivity() {
             val prefs by container.preferencesStore.preferencesFlow.collectAsState(initial = AppPreferences())
             val snackbarHostState = remember { SnackbarHostState() }
             val scope = rememberCoroutineScope()
+            val lifecycleOwner = LocalLifecycleOwner.current
             var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
+            var isLocked by remember { mutableStateOf(false) }
+
+            val lockActive = prefs.appLockEnabled && !prefs.appLockPinHash.isNullOrBlank()
+
+            // Initial cold-start lock check once preferences emit an enabled lock
+            LaunchedEffect(lockActive) {
+                if (lockActive && !initialLockEvaluated) {
+                    initialLockEvaluated = true
+                    isLocked = true
+                } else if (!lockActive) {
+                    initialLockEvaluated = false
+                    isLocked = false
+                }
+            }
+
+            // Apply or clear FLAG_SECURE for recents privacy blur/mask
+            LaunchedEffect(prefs.appLockEnabled, prefs.appLockSecureRecents) {
+                if (prefs.appLockEnabled && prefs.appLockSecureRecents) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
+            // Background timeout lock tracking
+            DisposableEffect(lifecycleOwner, lockActive, prefs.appLockTimeoutMinutes) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            lastStoppedAtMs = System.currentTimeMillis()
+                        }
+                        Lifecycle.Event.ON_START -> {
+                            if (lockActive && lastStoppedAtMs > 0L) {
+                                val elapsedMs = System.currentTimeMillis() - lastStoppedAtMs
+                                val timeoutMs = prefs.appLockTimeoutMinutes * 60_000L
+                                if (elapsedMs >= timeoutMs) {
+                                    isLocked = true
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             val showToast: (String) -> Unit = { msg ->
                 scope.launch {
@@ -72,8 +138,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = selectedTab == 3 && settingsSubPage != SettingsSubPage.OVERVIEW) {
+            BackHandler(enabled = !isLocked && selectedTab == 3 && settingsSubPage != SettingsSubPage.OVERVIEW) {
                 settingsSubPage = SettingsSubPage.OVERVIEW
+            }
+            BackHandler(enabled = !isLocked && selectedTab == 2 && selectedAccountDetailId != null) {
+                selectedAccountDetailId = null
             }
 
             HajimiLedgerTheme(
@@ -81,125 +150,200 @@ class MainActivity : ComponentActivity() {
                 useDynamicColor = prefs.useDynamicColor,
                 hasCustomBackground = prefs.customBackgroundPath != null
             ) {
-                HajimiWallpaperBox(
-                    customBackgroundPath = prefs.customBackgroundPath,
-                    overlayPercent = prefs.customBackgroundOverlayPercent
-                ) {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        containerColor = Color.Transparent,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                        floatingActionButton = {
-                            if (selectedTab != 3) {
-                                ExtendedFloatingActionButton(
-                                    onClick = { manualEntryInitialType = TransactionType.EXPENSE }
-                                ) {
-                                    Text("+ 记一笔")
-                                }
-                            }
-                        },
-                        bottomBar = {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface.copy(
-                                    alpha = if (prefs.customBackgroundPath != null) 0.92f else 1f
-                                )
-                            ) {
-                                NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = { Text("☰") },
-                                    label = { Text("明细") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = { Text("◔") },
-                                    label = { Text("统计") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    icon = { Text("▤") },
-                                    label = { Text("账户") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 3,
-                                    onClick = {
-                                        selectedTab = 3
-                                        settingsSubPage = SettingsSubPage.OVERVIEW
-                                    },
-                                    icon = { Text("⚙") },
-                                    label = { Text("设置") }
-                                )
-                            }
-                        }
-                    ) { innerPadding ->
-                        when (selectedTab) {
-                            0 -> LedgerHomeScreen(
-                                repository = container.repository,
-                                selectedMonth = selectedMonth,
-                                onChangeMonth = { selectedMonth = it },
-                                onEditTransaction = { txId -> editingTransactionId = txId },
-                                onOpenManualEntry = { manualEntryInitialType = TransactionType.EXPENSE },
-                                onShowMessage = showToast,
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                            1 -> StatsScreen(
-                                repository = container.repository,
-                                selectedMonth = selectedMonth,
-                                onChangeMonth = { selectedMonth = it },
-                                onEditTransaction = { txId -> editingTransactionId = txId },
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                            2 -> AccountsScreen(
-                                repository = container.repository,
-                                onStartTransfer = { manualEntryInitialType = TransactionType.TRANSFER },
-                                onShowMessage = showToast,
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                            else -> SettingsScreen(
-                                repository = container.repository,
-                                preferencesStore = container.preferencesStore,
-                                parserEngine = container.parserEngine,
-                                orchestrator = container.captureOrchestrator,
-                                notificationManager = container.bookingNotificationManager,
-                                subPage = settingsSubPage,
-                                onChangeSubPage = { settingsSubPage = it },
-                                onEditTransaction = { txId -> editingTransactionId = txId },
-                                onShowMessage = showToast,
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                        }
-
-                        manualEntryInitialType?.let { initType ->
-                            ManualTransactionDialog(
-                                repository = container.repository,
-                                initialType = initType,
-                                onDismiss = { manualEntryInitialType = null },
-                                onBooked = { txId ->
-                                    selectedMonth = YearMonth.now()
-                                    scope.launch {
-                                        val result = snackbarHostState.showSnackbar(
-                                            message = "已手动记账 #$txId",
-                                            actionLabel = "修改",
-                                            duration = SnackbarDuration.Short
+                if (lockActive && isLocked) {
+                    AppLockScreen(
+                        pinHash = prefs.appLockPinHash,
+                        useBiometric = prefs.appLockUseBiometric,
+                        onUnlocked = { isLocked = false }
+                    )
+                } else {
+                    HajimiWallpaperBox(
+                        customBackgroundPath = prefs.customBackgroundPath,
+                        overlayPercent = prefs.customBackgroundOverlayPercent
+                    ) {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = Color.Transparent,
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            floatingActionButton = {
+                                if (selectedTab != 3) {
+                                    ExtendedFloatingActionButton(
+                                        onClick = { manualEntryInitialType = TransactionType.EXPENSE },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ) {
+                                        Icon(
+                                            imageVector = HajimiIcons.Plus,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        if (result == SnackbarResult.ActionPerformed) {
-                                            editingTransactionId = txId
-                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("记一笔")
                                     }
                                 }
-                            )
-                        }
+                            },
+                            bottomBar = {
+                                val navColors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(
+                                        alpha = if (prefs.customBackgroundPath != null) 0.92f else 1f
+                                    ),
+                                    tonalElevation = 0.dp
+                                ) {
+                                    NavigationBarItem(
+                                        selected = selectedTab == 0,
+                                        onClick = { selectedTab = 0 },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selectedTab == 0) HajimiIcons.ReceiptFilled else HajimiIcons.ReceiptOutline,
+                                                contentDescription = "明细",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        },
+                                        label = { Text("明细") },
+                                        colors = navColors
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 1,
+                                        onClick = { selectedTab = 1 },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selectedTab == 1) HajimiIcons.ChartFilled else HajimiIcons.ChartOutline,
+                                                contentDescription = "统计",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        },
+                                        label = { Text("统计") },
+                                        colors = navColors
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 2,
+                                        onClick = {
+                                            selectedTab = 2
+                                            selectedAccountDetailId = null
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selectedTab == 2) HajimiIcons.WalletFilled else HajimiIcons.WalletOutline,
+                                                contentDescription = "账户",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        },
+                                        label = { Text("账户") },
+                                        colors = navColors
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 3,
+                                        onClick = {
+                                            selectedTab = 3
+                                            settingsSubPage = SettingsSubPage.OVERVIEW
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selectedTab == 3) HajimiIcons.SettingsFilled else HajimiIcons.SettingsOutline,
+                                                contentDescription = "设置",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        },
+                                        label = { Text("设置") },
+                                        colors = navColors
+                                    )
+                                }
+                            }
+                        ) { innerPadding ->
+                            when (selectedTab) {
+                                0 -> LedgerHomeScreen(
+                                    repository = container.repository,
+                                    selectedMonth = selectedMonth,
+                                    onChangeMonth = { selectedMonth = it },
+                                    onEditTransaction = { txId -> editingTransactionId = txId },
+                                    onOpenManualEntry = { manualEntryInitialType = TransactionType.EXPENSE },
+                                    onOpenPermissions = {
+                                        selectedTab = 3
+                                        settingsSubPage = SettingsSubPage.PERMISSIONS
+                                    },
+                                    onShowMessage = showToast,
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                                1 -> StatsScreen(
+                                    repository = container.repository,
+                                    selectedMonth = selectedMonth,
+                                    onChangeMonth = { selectedMonth = it },
+                                    onEditTransaction = { txId -> editingTransactionId = txId },
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                                2 -> AccountsScreen(
+                                    repository = container.repository,
+                                    preferencesStore = container.preferencesStore,
+                                    selectedAccountId = selectedAccountDetailId,
+                                    onSelectAccount = { selectedAccountDetailId = it },
+                                    onEditTransaction = { txId -> editingTransactionId = txId },
+                                    onStartTransfer = { manualEntryInitialType = TransactionType.TRANSFER },
+                                    onShowMessage = showToast,
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                                else -> SettingsScreen(
+                                    repository = container.repository,
+                                    preferencesStore = container.preferencesStore,
+                                    parserEngine = container.parserEngine,
+                                    orchestrator = container.captureOrchestrator,
+                                    notificationManager = container.bookingNotificationManager,
+                                    subPage = settingsSubPage,
+                                    onChangeSubPage = { settingsSubPage = it },
+                                    onEditTransaction = { txId -> editingTransactionId = txId },
+                                    onShowMessage = showToast,
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                            }
 
-                        editingTransactionId?.let { txId ->
-                            TransactionQuickEditDialog(
-                                transactionId = txId,
-                                repository = container.repository,
-                                notificationManager = container.bookingNotificationManager,
-                                onDismiss = { editingTransactionId = null },
-                                onSaved = showToast
-                            )
+                            manualEntryInitialType?.let { initType ->
+                                ManualTransactionDialog(
+                                    repository = container.repository,
+                                    initialType = initType,
+                                    onDismiss = { manualEntryInitialType = null },
+                                    onBooked = { txId, formattedAmount ->
+                                        selectedMonth = YearMonth.now()
+                                        scope.launch {
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = "已记一笔 $formattedAmount",
+                                                actionLabel = "撤销",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                runCatching {
+                                                    container.repository.softDeleteTransaction(txId)
+                                                }.onSuccess {
+                                                    snackbarHostState.showSnackbar(
+                                                        message = "已撤销刚才的记账",
+                                                        duration = SnackbarDuration.Short
+                                                    )
+                                                }.onFailure {
+                                                    snackbarHostState.showSnackbar(
+                                                        message = it.message ?: "撤销失败",
+                                                        duration = SnackbarDuration.Short
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+
+                            editingTransactionId?.let { txId ->
+                                TransactionQuickEditDialog(
+                                    transactionId = txId,
+                                    repository = container.repository,
+                                    notificationManager = container.bookingNotificationManager,
+                                    onDismiss = { editingTransactionId = null },
+                                    onSaved = showToast
+                                )
+                            }
                         }
                     }
                 }

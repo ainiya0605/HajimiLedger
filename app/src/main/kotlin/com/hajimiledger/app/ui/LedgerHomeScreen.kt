@@ -1,48 +1,69 @@
 package com.hajimiledger.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.hajimiledger.app.R
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hajimiledger.app.capture.PermissionHealthChecker
 import com.hajimiledger.app.data.LedgerAnalytics
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.data.db.MonthlySummaryRow
 import com.hajimiledger.app.data.db.TransactionEntity
+import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.LocalHajimiColors
+import com.hajimiledger.app.ui.theme.tabularNums
 import com.hajimiledger.core.model.CurrencySpec
 import com.hajimiledger.core.model.ReviewReason
 import com.hajimiledger.core.model.ReviewState
@@ -68,11 +89,28 @@ fun LedgerHomeScreen(
     onChangeMonth: (YearMonth) -> Unit,
     onEditTransaction: (Long) -> Unit,
     onOpenManualEntry: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val hajimiColors = LocalHajimiColors.current
+
+    var isAutoCaptureReady by remember {
+        mutableStateOf(PermissionHealthChecker.inspect(context).notificationListenerGranted)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isAutoCaptureReady = PermissionHealthChecker.inspect(context).notificationListenerGranted
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         repository.ensureSeeded()
@@ -96,8 +134,11 @@ fun LedgerHomeScreen(
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
 
     var activeFilter by remember { mutableStateOf(LedgerFilter.ALL) }
+    var showPrivacyInfo by remember { mutableStateOf(false) }
+    var showNetExpenseInfo by remember { mutableStateOf(false) }
     var mergePickerSource by remember { mutableStateOf<TransactionEntity?>(null) }
     var mergePickerCandidates by remember { mutableStateOf<List<TransactionEntity>>(emptyList()) }
+
     val filteredTxs = remember(transactions, activeFilter) {
         when (activeFilter) {
             LedgerFilter.ALL -> transactions
@@ -124,61 +165,72 @@ fun LedgerHomeScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Brand & Privacy Header + Month Switcher
+        // Unified page header ("明细") + subtle brand label + clickable privacy badge
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = stringResource(R.string.app_name),
+                            text = "明细",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = stringResource(R.string.bootstrap_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "基米记米",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 3.dp)
                         )
                     }
                     Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showPrivacyInfo = true }
                     ) {
-                        Text(
-                            text = stringResource(R.string.bootstrap_privacy_title),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = HajimiIcons.Shield,
+                                contentDescription = "零网络权限说明",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "零网络权限",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { onChangeMonth(selectedMonth.minusMonths(1)) }) {
-                        Text("‹ 上月")
-                    }
-                    Text(
-                        text = "${selectedMonth.year}年${selectedMonth.monthValue}月",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    TextButton(onClick = { onChangeMonth(selectedMonth.plusMonths(1)) }) {
-                        Text("下月 ›")
-                    }
-                }
+                MonthSwitcherRow(
+                    selectedMonth = selectedMonth,
+                    onChangeMonth = onChangeMonth
+                )
             }
         }
 
         // Monthly Summary Hero Card
         item {
+            val heroColor = when {
+                summary.netExpenseMinor == 0L -> hajimiColors.neutralAmountText
+                summary.netExpenseMinor < 0L -> hajimiColors.incomeText
+                else -> hajimiColors.expenseText
+            }
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -189,48 +241,77 @@ fun LedgerHomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "本月净支出",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            IconButton(
+                                onClick = { showNetExpenseInfo = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = HajimiIcons.Info,
+                                    contentDescription = "什么是净支出",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = "本月净支出（支出 − 退款）",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "CNY 本位币",
+                            text = "人民币",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
                         text = CurrencySpec.CNY.formatMinor(summary.netExpenseMinor),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.tabularNums(),
                         fontWeight = FontWeight.Bold,
-                        color = hajimiColors.expenseText
+                        color = heroColor
                     )
-                    HorizontalDivider()
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         SummaryStatColumn(
                             label = "总支出",
-                            value = CurrencySpec.CNY.formatMinor(summary.totalExpenseMinor)
+                            value = CurrencySpec.CNY.formatMinor(summary.totalExpenseMinor),
+                            valueColor = if (summary.totalExpenseMinor == 0L) {
+                                hajimiColors.neutralAmountText
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                         )
                         SummaryStatColumn(
                             label = "本月收入",
                             value = CurrencySpec.CNY.formatMinor(summary.totalIncomeMinor),
-                            valueColor = hajimiColors.incomeText
+                            valueColor = if (summary.totalIncomeMinor == 0L) {
+                                hajimiColors.neutralAmountText
+                            } else {
+                                hajimiColors.incomeText
+                            }
                         )
                         SummaryStatColumn(
                             label = "已抵扣退款",
                             value = CurrencySpec.CNY.formatMinor(summary.totalRefundMinor),
-                            valueColor = hajimiColors.incomeText
+                            valueColor = if (summary.totalRefundMinor == 0L) {
+                                hajimiColors.neutralAmountText
+                            } else {
+                                hajimiColors.incomeText
+                            }
                         )
                     }
                 }
             }
         }
 
-        // Pending NEEDS_REVIEW resolution cards (SPEC.md §4.4.3)
+        // Pending NEEDS_REVIEW resolution cards
         if (needsReview.isNotEmpty()) {
             item {
                 Card(
@@ -260,7 +341,7 @@ fun LedgerHomeScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = "${itemTx.merchantNormalized.ifBlank { itemTx.type }} · ${origCurr.formatMinor(itemTx.originalAmountMinor)}（$reasonText）",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
                                     color = hajimiColors.onWarningContainer
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -271,7 +352,8 @@ fun LedgerHomeScreen(
                                                     .onSuccess { onShowMessage("已确认保留账单 #${itemTx.id}") }
                                                     .onFailure { onShowMessage(it.message ?: "操作失败") }
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.heightIn(min = 44.dp)
                                     ) {
                                         Text("确认保留")
                                     }
@@ -288,7 +370,8 @@ fun LedgerHomeScreen(
                                                         onShowMessage(it.message ?: "合并失败")
                                                     }
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.heightIn(min = 44.dp)
                                         ) {
                                             Text("合并原单")
                                         }
@@ -306,7 +389,8 @@ fun LedgerHomeScreen(
                                                         mergePickerSource = itemTx
                                                     }
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.heightIn(min = 44.dp)
                                         ) {
                                             Text("选择合并目标")
                                         }
@@ -318,7 +402,8 @@ fun LedgerHomeScreen(
                                                     .onSuccess { onShowMessage("已删除重复账单 #${itemTx.id}") }
                                                     .onFailure { onShowMessage(it.message ?: "删除失败") }
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.heightIn(min = 44.dp)
                                     ) {
                                         Text("删除")
                                     }
@@ -330,46 +415,98 @@ fun LedgerHomeScreen(
             }
         }
 
-        // Quick filter bar
+        // High-contrast filter bar (solid primary active state)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 for (filter in LedgerFilter.entries) {
+                    val selected = activeFilter == filter
                     FilterChip(
-                        selected = activeFilter == filter,
+                        selected = selected,
                         onClick = { activeFilter = filter },
-                        label = { Text(filter.label) }
+                        label = {
+                            Text(
+                                text = filter.label,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
+                            labelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = if (selected) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
             }
         }
 
-        // Empty state or day-grouped transactions
+        // Smart empty state or day-grouped transactions
         if (groupedByDay.isEmpty()) {
             item {
                 Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isAutoCaptureReady) HajimiIcons.Sparkle else HajimiIcons.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                         Text(
-                            text = "本月暂无符合条件的账单",
+                            text = if (activeFilter == LedgerFilter.ALL) {
+                                "本月还没有账单记录"
+                            } else {
+                                "本月暂无符合筛选的账单"
+                            },
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "开启通知/无障碍权限后付款即可自动记账；电脑网页刷卡或现金消费可随时点击「+ 记一笔」。",
+                            text = if (isAutoCaptureReady) {
+                                "自动记账已就绪，付款后会自动入账；现金或网页刷卡可点下方按钮手动补记。"
+                            } else {
+                                "开启通知使用权后，付款即可自动识别入账；所有数据仅留在手机本地。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedButton(onClick = onOpenManualEntry) {
-                            Text("现在手动记一笔")
+                        if (isAutoCaptureReady) {
+                            OutlinedButton(
+                                onClick = onOpenManualEntry,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("手动记一笔")
+                            }
+                        } else {
+                            Button(
+                                onClick = onOpenPermissions,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("去开启自动记账")
+                            }
                         }
                     }
                 }
@@ -391,7 +528,7 @@ fun LedgerHomeScreen(
                         )
                         Text(
                             text = "日净支出 ${CurrencySpec.CNY.formatMinor(dayNetExpense)}",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -409,10 +546,49 @@ fun LedgerHomeScreen(
             }
         }
 
-        // Bottom spacer so FAB doesn't obscure the last item
+        // Bottom clearance so Extended FAB never covers the last item
         item {
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(96.dp))
+            Spacer(modifier = Modifier.height(96.dp))
         }
+    }
+
+    if (showPrivacyInfo) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyInfo = false },
+            icon = {
+                Icon(
+                    imageVector = HajimiIcons.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("纯本地离线 · 零网络权限") },
+            text = {
+                Text(
+                    text = "基米记米没有申请任何网络访问权限（不含 INTERNET），也没有短信读取或相册常驻权限。所有账本、设置与备份都只保存在你的手机本地，绝不会离开设备。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showPrivacyInfo = false }) { Text("知道了") }
+            }
+        )
+    }
+
+    if (showNetExpenseInfo) {
+        AlertDialog(
+            onDismissRequest = { showNetExpenseInfo = false },
+            title = { Text("什么是本月净支出？") },
+            text = {
+                Text(
+                    text = "本月净支出 = 总支出减去已抵扣退款。内部转账（例如给花呗或信用卡还款）不会重复计入支出或收入。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showNetExpenseInfo = false }) { Text("知道了") }
+            }
+        )
     }
 
     mergePickerSource?.let { sourceTx ->
@@ -422,7 +598,7 @@ fun LedgerHomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "将待核对账单 #${sourceTx.id} 合并补全至以下任一近时活跃账单（合并后本条将自动软删除）：",
+                        text = "将待核对账单 #${sourceTx.id} 合并补全至以下任一近时活跃账单（合并后本条将自动移除）：",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -430,7 +606,7 @@ fun LedgerHomeScreen(
                         val candCurr = CurrencySpec.of(cand.originalCurrency)
                         val candAccName = accountsById[cand.accountId]?.name ?: "账户#${cand.accountId}"
                         OutlinedButton(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             onClick = {
                                 scope.launch {
                                     runCatching {
@@ -462,11 +638,156 @@ fun LedgerHomeScreen(
     }
 }
 
+/**
+ * Shared month switcher used on both Ledger and Stats screens:
+ * - Disables "下月 ›" when viewing the current month (or later)
+ * - Clicking "YYYY年M月" opens a clean Year/Month picker dialog
+ */
+@Composable
+internal fun MonthSwitcherRow(
+    selectedMonth: YearMonth,
+    onChangeMonth: (YearMonth) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentMonth = remember { YearMonth.now() }
+    val canGoNext = selectedMonth < currentMonth
+    var showPicker by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(
+            onClick = { onChangeMonth(selectedMonth.minusMonths(1)) },
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text("‹ 上月")
+        }
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showPicker = true }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = HajimiIcons.Calendar,
+                contentDescription = "选择年月",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "${selectedMonth.year}年${selectedMonth.monthValue}月",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        TextButton(
+            onClick = { if (canGoNext) onChangeMonth(selectedMonth.plusMonths(1)) },
+            enabled = canGoNext,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text("下月 ›")
+        }
+    }
+
+    if (showPicker) {
+        YearMonthPickerDialog(
+            initialMonth = selectedMonth,
+            maxMonth = currentMonth,
+            onDismiss = { showPicker = false },
+            onSelect = { picked ->
+                onChangeMonth(picked)
+                showPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun YearMonthPickerDialog(
+    initialMonth: YearMonth,
+    maxMonth: YearMonth,
+    onDismiss: () -> Unit,
+    onSelect: (YearMonth) -> Unit
+) {
+    var pickerYear by remember { mutableIntStateOf(initialMonth.year) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { pickerYear -= 1 }) { Text("‹") }
+                Text("${pickerYear}年", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                TextButton(
+                    onClick = { if (pickerYear < maxMonth.year) pickerYear += 1 },
+                    enabled = pickerYear < maxMonth.year
+                ) { Text("›") }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (rowIdx in 0 until 3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (colIdx in 1..4) {
+                            val monthVal = rowIdx * 4 + colIdx
+                            val ym = YearMonth.of(pickerYear, monthVal)
+                            val enabled = ym <= maxMonth
+                            val selected = ym == initialMonth
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = enabled) { onSelect(ym) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    selected -> MaterialTheme.colorScheme.primary
+                                    enabled -> MaterialTheme.colorScheme.surfaceVariant
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${monthVal}月",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            selected -> MaterialTheme.colorScheme.onPrimary
+                                            enabled -> MaterialTheme.colorScheme.onSurface
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(maxMonth) }) { Text("回到本月") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
 @Composable
 private fun SummaryStatColumn(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -476,7 +797,7 @@ private fun SummaryStatColumn(
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.tabularNums(),
             fontWeight = FontWeight.SemiBold,
             color = valueColor
         )
@@ -495,15 +816,17 @@ internal fun TransactionRowCard(
     val hajimiColors = LocalHajimiColors.current
     val txType = TransactionType.valueOf(tx.type)
     val origCurr = CurrencySpec.of(tx.originalCurrency)
-    val sign = when (txType) {
-        TransactionType.EXPENSE -> "-"
-        TransactionType.INCOME, TransactionType.REFUND -> "+"
-        TransactionType.TRANSFER -> ""
+    val sign = when {
+        tx.originalAmountMinor == 0L -> ""
+        txType == TransactionType.EXPENSE -> "-"
+        txType == TransactionType.INCOME || txType == TransactionType.REFUND -> "+"
+        else -> ""
     }
-    val amountColor = when (txType) {
-        TransactionType.EXPENSE -> hajimiColors.expenseText
-        TransactionType.INCOME, TransactionType.REFUND -> hajimiColors.incomeText
-        TransactionType.TRANSFER -> MaterialTheme.colorScheme.onSurfaceVariant
+    val amountColor = when {
+        tx.originalAmountMinor == 0L -> hajimiColors.neutralAmountText
+        txType == TransactionType.EXPENSE -> hajimiColors.expenseText
+        txType == TransactionType.INCOME || txType == TransactionType.REFUND -> hajimiColors.incomeText
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val title = when (txType) {
         TransactionType.TRANSFER -> "$accountName → ${targetAccountName ?: "转入账户"}"
@@ -519,7 +842,7 @@ internal fun TransactionRowCard(
     val badgeChar = when (txType) {
         TransactionType.TRANSFER -> "转"
         TransactionType.REFUND -> "退"
-        else -> (categoryName ?: tx.type).take(1)
+        else -> HajimiIcons.categoryGlyph(categoryName ?: tx.type)
     }
 
     Card(
@@ -531,20 +854,23 @@ internal fun TransactionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 56.dp)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.primaryContainer
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = badgeChar,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -587,14 +913,15 @@ internal fun TransactionRowCard(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "$sign${origCurr.formatMinor(tx.originalAmountMinor)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.tabularNums(),
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
                 if (origCurr != CurrencySpec.CNY) {
+                    Spacer(modifier = Modifier.width(2.dp))
                     Text(
                         text = "≈${CurrencySpec.CNY.formatMinor(tx.bookedAmountMinor)}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

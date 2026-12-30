@@ -30,6 +30,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts ORDER BY sortOrder ASC, id ASC")
     suspend fun findAll(): List<AccountEntity>
 
+    @Query("DELETE FROM accounts")
+    suspend fun deleteAll(): Int
+
     @Query("SELECT COUNT(*) FROM accounts")
     suspend fun countAll(): Int
 
@@ -159,6 +162,12 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(categories: List<CategoryEntity>): List<Long>
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(categories: List<CategoryEntity>): List<Long>
+
+    @Query("DELETE FROM categories")
+    suspend fun deleteAll(): Int
+
     @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): CategoryEntity?
 
@@ -246,6 +255,16 @@ interface TransactionDao {
     )
     fun observeRecentActive(limit: Int = 20): Flow<List<TransactionEntity>>
 
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE isDeleted = 0
+          AND (accountId = :accountId OR targetAccountId = :accountId)
+        ORDER BY occurredAtEpochMs DESC, id DESC
+        """
+    )
+    fun observeActiveByAccount(accountId: Long): Flow<List<TransactionEntity>>
+
     @Query("SELECT COUNT(*) FROM transactions WHERE isDeleted = 0 AND reviewState = 'NEEDS_REVIEW'")
     fun observeNeedsReviewCount(): Flow<Int>
 
@@ -318,6 +337,12 @@ interface TransactionDao {
         """
     )
     suspend fun clearDuplicateCandidateRefs(targetId: Long, updatedAtMs: Long): Int
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAll(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(transactions: List<TransactionEntity>): List<Long>
 }
 
 @Dao
@@ -333,6 +358,9 @@ interface MerchantCategoryRuleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(rule: MerchantCategoryRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rules: List<MerchantCategoryRuleEntity>)
 
     @Query(
         """
@@ -359,6 +387,9 @@ interface ExchangeRateDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(rates: List<ExchangeRateEntity>): List<Long>
+
+    @Query("DELETE FROM exchange_rates")
+    suspend fun deleteAll(): Int
 
     @Query("SELECT * FROM exchange_rates ORDER BY currencyCode ASC")
     fun observeAll(): Flow<List<ExchangeRateEntity>>

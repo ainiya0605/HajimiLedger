@@ -219,6 +219,7 @@ object LedgerAnalytics {
         AccountType.ALIPAY -> "支付宝"
         AccountType.DEBIT_CARD -> "储蓄卡"
         AccountType.CREDIT_CARD -> "信用卡"
+        AccountType.LIABILITY -> "信用 / 负债"
         AccountType.CASH -> "现金"
         AccountType.OTHER -> "其他账户"
     }

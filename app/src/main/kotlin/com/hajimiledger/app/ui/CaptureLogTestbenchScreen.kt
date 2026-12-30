@@ -86,9 +86,9 @@ fun CaptureLogTestbenchScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("本地规则测试台", style = MaterialTheme.typography.titleMedium)
+                    Text("识别规则自测", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "粘贴任意支付通知或银行短信文本，纯离线验证解析结果（不会联网）。",
+                        text = "粘贴任意支付通知或银行短信文本，在本地验证能否正确识别（不会联网）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -235,7 +235,7 @@ fun CaptureLogTestbenchScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("最近捕获日志（${logs.size}/300）", style = MaterialTheme.typography.titleMedium)
+                Text("最近识别记录（${logs.size}/300）", style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(
                     onClick = { scope.launch { repository.clearCaptureLogs() } },
                     enabled = logs.isNotEmpty()
@@ -248,7 +248,7 @@ fun CaptureLogTestbenchScreen(
         if (logs.isEmpty()) {
             item {
                 Text(
-                    text = "暂无捕获记录。开启通知/无障碍权限或在上方测试台模拟入账后，脱敏记录将显示在此处。",
+                    text = "暂无识别记录。开启通知/无障碍权限或在上方自测区模拟入账后，脱敏记录将显示在此处。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

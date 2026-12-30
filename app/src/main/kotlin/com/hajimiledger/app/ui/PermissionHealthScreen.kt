@@ -120,7 +120,7 @@ fun PermissionHealthScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "多品牌安卓解锁与保活指引（当前识别：${detectedProfile.shortLabel}）",
+                    text = "各品牌手机权限与后台运行指引（当前识别：${detectedProfile.shortLabel}）",
                     style = MaterialTheme.typography.titleSmall
                 )
                 Row(
@@ -146,7 +146,7 @@ fun PermissionHealthScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
-                    text = "后台保活建议：${selectedProfile.keepAliveGuide}",
+                    text = "后台运行建议：${selectedProfile.keepAliveGuide}",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
@@ -162,7 +162,7 @@ fun PermissionHealthScreen(
                         )
                     }
                 ) {
-                    Text("打开本应用详情（解锁受限设置 / 保活）")
+                    Text("打开本应用详情（开启权限 / 允许后台运行）")
                 }
             }
         }
@@ -269,7 +269,7 @@ fun PermissionHealthScreen(
         )
 
         PermissionItemCard(
-            title = "5. 忽略电池优化（全品牌通用保活）",
+            title = "5. 忽略电池优化（防止后台被关闭）",
             description = "防止息屏后系统回收监听服务；建议按上方对应品牌指引同时开启自启动并锁定后台。",
             granted = health.batteryOptimizationIgnored,
             actionLabel = "加入白名单",

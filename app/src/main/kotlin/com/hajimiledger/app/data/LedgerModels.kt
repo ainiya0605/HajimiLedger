@@ -36,7 +36,13 @@ data class AppPreferences(
     val themeStyle: AppThemeStyle = AppThemeStyle.WARM_CREAM,
     val useDynamicColor: Boolean = false,
     val customBackgroundPath: String? = null,
-    val customBackgroundOverlayPercent: Int = DEFAULT_BG_OVERLAY_PERCENT
+    val customBackgroundOverlayPercent: Int = DEFAULT_BG_OVERLAY_PERCENT,
+    val bankDiscoveryTipDismissed: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val appLockUseBiometric: Boolean = true,
+    val appLockPinHash: String? = null,
+    val appLockTimeoutMinutes: Int = 0,
+    val appLockSecureRecents: Boolean = true
 ) {
     companion object {
         const val MIN_FLOATING_COUNTDOWN_SECONDS: Int = 3

@@ -62,13 +62,13 @@ class LedgerRepositoryTest {
         repository.ensureSeeded()
 
         val categories = database.categoryDao().findAll()
-        assertEquals(17, categories.size)
+        assertEquals(18, categories.size)
         assertEquals(11, categories.count { it.kind == CategoryKind.EXPENSE.name })
-        assertEquals(5, categories.count { it.kind == CategoryKind.INCOME.name })
+        assertEquals(6, categories.count { it.kind == CategoryKind.INCOME.name })
         assertEquals(1, categories.count { it.kind == CategoryKind.REFUND.name })
 
         val accounts = repository.getActiveAccountBalances()
-        assertEquals(3, accounts.size)
+        assertEquals(4, accounts.size)
         assertEquals(1, accounts.count { it.isDefault })
 
         val rates = database.exchangeRateDao().findAll()

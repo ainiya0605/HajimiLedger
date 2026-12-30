@@ -77,6 +77,17 @@ class LedgerRepository(
     fun observeTransactionsInRange(startInclusiveMs: Long, endExclusiveMs: Long): Flow<List<TransactionEntity>> =
         transactionDao.observeActiveInRange(startInclusiveMs, endExclusiveMs)
 
+    fun observeTransactionsByAccount(accountId: Long): Flow<List<TransactionEntity>> =
+        transactionDao.observeActiveByAccount(accountId)
+
+    suspend fun getRecentAccountIds(limit: Int = 10): List<Long> =
+        transactionDao.findAllActive()
+            .asSequence()
+            .map { it.accountId }
+            .distinct()
+            .take(limit)
+            .toList()
+
     fun observeRecentActiveTransactions(limit: Int = 20): Flow<List<TransactionEntity>> =
         transactionDao.observeRecentActive(limit)
 
@@ -1410,6 +1421,9 @@ class LedgerRepository(
                             .put("currentBalanceMinor", a.currentBalanceMinor)
                             .put("matchKeywords", a.matchKeywords)
                             .put("isDefault", a.isDefault)
+                            .put("isArchived", a.isArchived)
+                            .put("sortOrder", a.sortOrder)
+                            .put("createdAtEpochMs", a.createdAtEpochMs)
                     )
                 }
             })
@@ -1420,6 +1434,9 @@ class LedgerRepository(
                             .put("id", c.id)
                             .put("name", c.name)
                             .put("kind", c.kind)
+                            .put("iconKey", c.iconKey)
+                            .put("isSystem", c.isSystem)
+                            .put("sortOrder", c.sortOrder)
                     )
                 }
             })
@@ -1468,11 +1485,168 @@ class LedgerRepository(
                             .put("sourceType", t.sourceType)
                             .put("sourceChannel", t.sourceChannel)
                             .put("reviewState", t.reviewState)
+                            .put("reviewReason", t.reviewReason ?: org.json.JSONObject.NULL)
+                            .put("accountMatchConfidence", t.accountMatchConfidence)
+                            .put("isUserEdited", t.isUserEdited)
+                            .put("createdAtEpochMs", t.createdAtEpochMs)
+                            .put("updatedAtEpochMs", t.updatedAtEpochMs)
                     )
                 }
             })
         }
         root.toString(2)
+    }
+
+    /**
+     * Atomically validates and restores a JSON snapshot created by [exportAllActiveDataAsJson].
+     * Always persists a pre-restore safety backup if [backupCurrentData] is provided.
+     * Supports older v0.1.x JSON snapshots by defaulting optional metadata fields cleanly.
+     */
+    suspend fun restoreFromJsonSnapshot(
+        jsonText: String,
+        backupCurrentData: (suspend (String) -> Unit)? = null
+    ): Int = writeMutex.withLock {
+        val now = clockEpochMs()
+        val root = org.json.JSONObject(jsonText)
+        val appName = root.optString("app", "")
+        require(appName == "HajimiLedger") { "不是有效的基米记米备份文件" }
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        require(schemaVersion == 1) { "不支持的备份文件版本：$schemaVersion" }
+
+        val accountsArr = root.getJSONArray("accounts")
+        val categoriesArr = root.getJSONArray("categories")
+        val ratesArr = root.optJSONArray("exchangeRates") ?: org.json.JSONArray()
+        val rulesArr = root.optJSONArray("merchantRules") ?: org.json.JSONArray()
+        val txsArr = root.getJSONArray("transactions")
+
+        val accounts = (0 until accountsArr.length()).map { i ->
+            val o = accountsArr.getJSONObject(i)
+            val curr = CurrencySpec.of(o.getString("currencyCode"))
+            val type = AccountType.valueOf(o.getString("type"))
+            AccountEntity(
+                id = o.getLong("id"),
+                name = o.getString("name").trim().ifEmpty { "账户" },
+                type = type.name,
+                currencyCode = curr.code,
+                initialBalanceMinor = o.getLong("initialBalanceMinor"),
+                matchKeywords = o.optString("matchKeywords", "[]"),
+                isDefault = o.optBoolean("isDefault", false),
+                isArchived = o.optBoolean("isArchived", false),
+                sortOrder = o.optInt("sortOrder", i + 1),
+                createdAtEpochMs = o.optLong("createdAtEpochMs", now)
+            )
+        }
+        require(accounts.isNotEmpty()) { "备份文件中没有任何账户数据" }
+
+        val categories = (0 until categoriesArr.length()).map { i ->
+            val o = categoriesArr.getJSONObject(i)
+            val kind = CategoryKind.valueOf(o.getString("kind"))
+            CategoryEntity(
+                id = o.getLong("id"),
+                name = o.getString("name").trim().ifEmpty { "分类" },
+                kind = kind.name,
+                iconKey = o.optString("iconKey", "more_horiz"),
+                isSystem = o.optBoolean("isSystem", true),
+                sortOrder = o.optInt("sortOrder", i + 1)
+            )
+        }
+        val accountIds = accounts.map { it.id }.toSet()
+        val categoryIds = categories.map { it.id }.toSet()
+
+        val rates = (0 until ratesArr.length()).map { i ->
+            val o = ratesArr.getJSONObject(i)
+            val curr = CurrencySpec.of(o.getString("currencyCode"))
+            val micros = o.getLong("rateToCnyMicros")
+            require(micros > 0L) { "备份中的汇率无效：${curr.code}" }
+            ExchangeRateEntity(
+                currencyCode = curr.code,
+                rateToCnyMicros = micros,
+                updatedAtEpochMs = o.optLong("updatedAtEpochMs", now)
+            )
+        }
+
+        val rules = (0 until rulesArr.length()).mapNotNull { i ->
+            val o = rulesArr.getJSONObject(i)
+            val catId = o.getLong("categoryId")
+            if (catId !in categoryIds) return@mapNotNull null
+            MerchantCategoryRuleEntity(
+                merchantNormalized = o.getString("merchantNormalized").trim(),
+                transactionType = TransactionType.valueOf(o.getString("transactionType")).name,
+                categoryId = catId,
+                hitCount = o.optInt("hitCount", 1).coerceAtLeast(1),
+                updatedAtEpochMs = o.optLong("updatedAtEpochMs", now)
+            )
+        }
+
+        val txs = (0 until txsArr.length()).map { i ->
+            val o = txsArr.getJSONObject(i)
+            val accId = o.getLong("accountId")
+            require(accId in accountIds) { "账单 #$i 引用的账户不存在：$accId" }
+            val targetAccId = if (o.isNull("targetAccountId")) null else o.getLong("targetAccountId")
+            require(targetAccId == null || targetAccId in accountIds) { "账单 #$i 引用的目标账户不存在：$targetAccId" }
+            val catId = if (o.isNull("categoryId")) null else o.getLong("categoryId")
+            require(catId == null || catId in categoryIds) { "账单 #$i 引用的分类不存在：$catId" }
+            val origCurr = CurrencySpec.of(o.getString("originalCurrency"))
+            val bookedCurr = CurrencySpec.of(o.optString("bookedCurrency", MoneyConstants.BASE_CURRENCY_CODE))
+            val txType = TransactionType.valueOf(o.getString("type"))
+            val occurredAt = o.getLong("occurredAtEpochMs")
+            val reviewReason = if (o.isNull("reviewReason")) null else o.optString("reviewReason").takeIf { it.isNotBlank() }
+
+            TransactionEntity(
+                id = o.getLong("id"),
+                type = txType.name,
+                originalAmountMinor = o.getLong("originalAmountMinor"),
+                originalCurrency = origCurr.code,
+                bookedAmountMinor = o.getLong("bookedAmountMinor"),
+                bookedCurrency = bookedCurr.code,
+                exchangeRateMicros = o.getLong("exchangeRateMicros"),
+                rateSource = RateSource.valueOf(o.getString("rateSource")).name,
+                accountId = accId,
+                accountDeltaMinor = o.getLong("accountDeltaMinor"),
+                targetAccountId = targetAccId,
+                targetAmountMinor = if (o.isNull("targetAmountMinor")) null else o.getLong("targetAmountMinor"),
+                categoryId = catId,
+                merchantRaw = o.optString("merchantRaw", ""),
+                merchantNormalized = o.optString("merchantNormalized", ""),
+                note = o.optString("note", ""),
+                occurredAtEpochMs = occurredAt,
+                sourceType = SourceType.valueOf(o.optString("sourceType", SourceType.MANUAL.name)).name,
+                sourceChannel = SourceChannel.valueOf(o.optString("sourceChannel", SourceChannel.MANUAL.name)).name,
+                externalTradeNamespace = null,
+                externalTradeNo = null,
+                sourceInstanceKey = null,
+                dedupKey = null,
+                accountMatchConfidence = o.optString("accountMatchConfidence", AccountMatchConfidence.FALLBACK_DEFAULT.name),
+                isUserEdited = o.optBoolean("isUserEdited", false),
+                reviewState = ReviewState.valueOf(o.optString("reviewState", ReviewState.CONFIRMED.name)).name,
+                reviewReason = reviewReason,
+                duplicateCandidateOfId = null,
+                isDeleted = false,
+                createdAtEpochMs = o.optLong("createdAtEpochMs", occurredAt),
+                updatedAtEpochMs = o.optLong("updatedAtEpochMs", now)
+            )
+        }
+
+        // Persist safety backup of existing data BEFORE replacing tables
+        if (backupCurrentData != null) {
+            val currentSnapshot = exportAllActiveDataAsJson()
+            backupCurrentData(currentSnapshot)
+        }
+
+        database.withTransaction {
+            merchantRuleDao.deleteAll()
+            transactionDao.deleteAll()
+            exchangeRateDao.deleteAll()
+            accountDao.deleteAll()
+            categoryDao.deleteAll()
+
+            categoryDao.insertAll(categories)
+            accountDao.insertAll(accounts)
+            exchangeRateDao.insertAllIgnore(rates)
+            merchantRuleDao.insertAll(rules)
+            transactionDao.insertAll(txs)
+        }
+        txs.size
     }
 
     /**

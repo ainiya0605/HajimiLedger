@@ -1,5 +1,6 @@
 package com.hajimiledger.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,10 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,7 +47,9 @@ import com.hajimiledger.app.data.DailySpendPoint
 import com.hajimiledger.app.data.LedgerAnalytics
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.data.db.MonthlySummaryRow
+import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.LocalHajimiColors
+import com.hajimiledger.app.ui.theme.tabularNums
 import com.hajimiledger.core.model.CurrencySpec
 import com.hajimiledger.core.model.TransactionType
 import java.time.YearMonth
@@ -84,6 +89,7 @@ fun StatsScreen(
     val dailyTrend = remember(selectedMonth, transactions) {
         LedgerAnalytics.computeDailyExpenseTrend(selectedMonth, transactions)
     }
+    val hasDailySpend = remember(dailyTrend) { dailyTrend.any { it.netExpenseMinor > 0L } }
     val foreignSummary = remember(transactions) {
         LedgerAnalytics.computeForeignCurrencySummary(transactions)
     }
@@ -111,19 +117,18 @@ fun StatsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Unified page header ("统计") + separate month switcher row
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { onChangeMonth(selectedMonth.minusMonths(1)) }) { Text("‹ 上月") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "统计 · ${selectedMonth.year}年${selectedMonth.monthValue}月",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = "统计",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                TextButton(onClick = { onChangeMonth(selectedMonth.plusMonths(1)) }) { Text("下月 ›") }
+                MonthSwitcherRow(
+                    selectedMonth = selectedMonth,
+                    onChangeMonth = onChangeMonth
+                )
             }
         }
 
@@ -132,19 +137,34 @@ fun StatsScreen(
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !forIncome,
-                            onClick = { forIncome = false },
-                            label = { Text("支出分析") }
-                        )
-                        FilterChip(
-                            selected = forIncome,
-                            onClick = { forIncome = true },
-                            label = { Text("收入分析") }
-                        )
+                        listOf(false to "支出分析", true to "收入分析").forEach { (isInc, label) ->
+                            val selected = forIncome == isInc
+                            FilterChip(
+                                selected = selected,
+                                onClick = { forIncome = isInc },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    labelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = if (selected) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                } else {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -154,27 +174,39 @@ fun StatsScreen(
                             Text("净支出", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 CurrencySpec.CNY.formatMinor(summary.netExpenseMinor),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.Bold,
-                                color = hajimiColors.expenseText
+                                color = when {
+                                    summary.netExpenseMinor == 0L -> hajimiColors.neutralAmountText
+                                    summary.netExpenseMinor < 0L -> hajimiColors.incomeText
+                                    else -> hajimiColors.expenseText
+                                }
                             )
                         }
                         Column {
                             Text("总收入", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 CurrencySpec.CNY.formatMinor(summary.totalIncomeMinor),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.Bold,
-                                color = hajimiColors.incomeText
+                                color = if (summary.totalIncomeMinor == 0L) {
+                                    hajimiColors.neutralAmountText
+                                } else {
+                                    hajimiColors.incomeText
+                                }
                             )
                         }
                         Column {
                             Text("退款抵扣", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 CurrencySpec.CNY.formatMinor(summary.totalRefundMinor),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.SemiBold,
-                                color = hajimiColors.incomeText
+                                color = if (summary.totalRefundMinor == 0L) {
+                                    hajimiColors.neutralAmountText
+                                } else {
+                                    hajimiColors.incomeText
+                                }
                             )
                         }
                     }
@@ -190,15 +222,16 @@ fun StatsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = if (forIncome) "收入分类占比（点击分类查看明细）" else "支出分类占比（点击分类查看明细）",
+                        text = if (forIncome) "收入分类占比" else "支出分类占比",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (breakdown.isEmpty()) {
-                        Text(
-                            text = "本月暂无对应类型的统计数据。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        EmptyChartIllustration(
+                            message = "记几笔之后，这里就会出现图表啦",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
                         )
                     } else {
                         Row(
@@ -239,7 +272,7 @@ fun StatsScreen(
                                         }
                                         Text(
                                             "${item.sharePercent}%",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelMedium.tabularNums(),
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -257,6 +290,7 @@ fun StatsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable {
                                         if (item.categoryId == null) {
                                             filterUncategorized = !filterUncategorized
@@ -266,29 +300,42 @@ fun StatsScreen(
                                             selectedCategoryId = if (selectedCategoryId == item.categoryId) null else item.categoryId
                                         }
                                     }
-                                    .padding(vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${item.categoryName}（${item.transactionCount}笔）" + if (isSelected) " · 已展开" else "",
+                                        text = "${item.categoryName} · ${item.transactionCount} 笔",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
-                                    Text(
-                                        text = "${CurrencySpec.CNY.formatMinor(item.totalBookedMinor)} (${item.sharePercent}%)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${CurrencySpec.CNY.formatMinor(item.totalBookedMinor)} (${item.sharePercent}%)",
+                                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Icon(
+                                            imageVector = HajimiIcons.ChevronRight,
+                                            contentDescription = "查看明细",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                                 LinearProgressIndicator(
                                     progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(6.dp),
+                                        .height(6.dp)
+                                        .clip(CircleShape),
                                     color = color,
                                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                                 )
@@ -303,7 +350,7 @@ fun StatsScreen(
         if (drillDownTransactions.isNotEmpty()) {
             item {
                 Text(
-                    text = "选中分类当月流水（${drillDownTransactions.size} 笔）",
+                    text = "该分类当月流水（${drillDownTransactions.size} 笔）",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -330,66 +377,70 @@ fun StatsScreen(
                     val maxDay = dailyTrend.maxByOrNull { it.netExpenseMinor }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("本月每日净支出趋势", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         if (maxDay != null && maxDay.netExpenseMinor > 0L) {
                             Text(
                                 text = "峰值 ${maxDay.dayOfMonth}日 ${CurrencySpec.CNY.formatMinor(maxDay.netExpenseMinor)}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    DailyExpenseBarChart(
-                        points = dailyTrend,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("1日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("15日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${selectedMonth.lengthOfMonth()}日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!hasDailySpend) {
+                        EmptyChartIllustration(
+                            message = "记几笔之后，这里就会出现趋势图啦",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        )
+                    } else {
+                        DailyExpenseBarChart(
+                            points = dailyTrend,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("1日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("15日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${selectedMonth.lengthOfMonth()}日", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
 
-        // Foreign Currency & AI Subscription Summary Card (SPEC.md §5.2)
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "外币与海外/AI 支出汇总",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (foreignSummary.isEmpty()) {
+        // Foreign currency card hidden completely when no foreign-currency spending occurred this month
+        if (foreignSummary.isNotEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "本月暂无外币消费记录。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "外币与海外/AI 支出汇总",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    } else {
                         for (item in foreignSummary) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "${item.currency.displayName} (${item.currency.code}) · ${item.transactionCount}笔",
+                                    text = "${item.currency.displayName} (${item.currency.code}) · ${item.transactionCount} 笔",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
                                     text = "${item.currency.formatMinor(item.totalOriginalMinor)} (≈${CurrencySpec.CNY.formatMinor(item.totalBookedCnyMinor)})",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -400,6 +451,49 @@ fun StatsScreen(
         }
 
         item { Spacer(modifier = Modifier.height(96.dp)) }
+    }
+}
+
+@Composable
+private fun EmptyChartIllustration(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val container = MaterialTheme.colorScheme.primaryContainer
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Canvas(modifier = Modifier.size(width = 112.dp, height = 64.dp)) {
+            val baseY = size.height - 6.dp.toPx()
+            drawRoundRect(
+                color = track,
+                topLeft = Offset(8.dp.toPx(), baseY),
+                size = Size(size.width - 16.dp.toPx(), 4.dp.toPx()),
+                cornerRadius = CornerRadius(4f, 4f)
+            )
+            val heights = listOf(22f, 38f, 28f, 46f, 32f)
+            val barW = 12.dp.toPx()
+            val gap = 7.dp.toPx()
+            val startX = (size.width - (heights.size * barW + (heights.size - 1) * gap)) / 2f
+            heights.forEachIndexed { idx, h ->
+                val pxH = h.dp.toPx() * 0.85f
+                drawRoundRect(
+                    color = if (idx == 3) primary.copy(alpha = 0.65f) else container,
+                    topLeft = Offset(startX + idx * (barW + gap), baseY - pxH - 3.dp.toPx()),
+                    size = Size(barW, pxH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                )
+            }
+        }
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -456,7 +550,7 @@ private fun CategoryDonutChart(
             )
             Text(
                 text = totalAmount,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
                 fontWeight = FontWeight.Bold
             )
         }

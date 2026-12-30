@@ -1,26 +1,35 @@
 package com.hajimiledger.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,13 +41,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hajimiledger.app.data.AppPreferences
+import com.hajimiledger.app.data.AppPreferencesStore
 import com.hajimiledger.app.data.KeywordJsonCodec
 import com.hajimiledger.app.data.LedgerAnalytics
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.data.db.AccountWithBalanceRow
+import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.LocalHajimiColors
+import com.hajimiledger.app.ui.theme.tabularNums
 import com.hajimiledger.core.model.AccountType
 import com.hajimiledger.core.model.CurrencySpec
 import com.hajimiledger.core.model.MoneyConstants
@@ -49,22 +65,48 @@ import kotlinx.coroutines.launch
 @Composable
 fun AccountsScreen(
     repository: LedgerRepository,
+    preferencesStore: AppPreferencesStore,
+    selectedAccountId: Long?,
+    onSelectAccount: (Long?) -> Unit,
+    onEditTransaction: (Long) -> Unit,
     onStartTransfer: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val hajimiColors = LocalHajimiColors.current
+    val prefs by preferencesStore.preferencesFlow.collectAsState(initial = AppPreferences())
     val accounts by repository.observeActiveAccountBalances().collectAsState(initial = emptyList())
     val exchangeRates by repository.observeExchangeRates().collectAsState(initial = emptyList())
+
+    val selectedAccount = remember(accounts, selectedAccountId) {
+        selectedAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
+    }
+
+    if (selectedAccount != null) {
+        AccountDetailView(
+            account = selectedAccount,
+            allAccounts = accounts,
+            repository = repository,
+            onBack = { onSelectAccount(null) },
+            onEditTransaction = onEditTransaction,
+            onShowMessage = onShowMessage,
+            modifier = modifier
+        )
+        return
+    }
 
     val netWorth = remember(accounts, exchangeRates) {
         LedgerAnalytics.computeNetWorthSnapshot(accounts, exchangeRates)
     }
+    val assetAccounts = remember(accounts) {
+        accounts.filter { !AccountType.valueOf(it.type).isLiability }
+    }
+    val liabilityAccounts = remember(accounts) {
+        accounts.filter { AccountType.valueOf(it.type).isLiability }
+    }
 
     var showCreateDialog by remember { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<AccountWithBalanceRow?>(null) }
-    var calibratingAccount by remember { mutableStateOf<AccountWithBalanceRow?>(null) }
 
     val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
     val cardColors = CardDefaults.cardColors(
@@ -77,11 +119,12 @@ fun AccountsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Unified page header ("账户")
         item {
             Text(
-                text = "账户与资产",
+                text = "账户",
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                color = MaterialTheme.colorScheme.onBackground
             )
         }
 
@@ -98,13 +141,13 @@ fun AccountsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "本地净资产总览 · CNY",
+                        text = "净资产总览",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
                     )
                     Text(
                         text = CurrencySpec.CNY.formatMinor(netWorth.netWorthCnyMinor),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.tabularNums(),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
@@ -114,20 +157,20 @@ fun AccountsScreen(
                     ) {
                         Text(
                             text = "总资产 ${CurrencySpec.CNY.formatMinor(netWorth.totalAssetsCnyMinor)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
                         )
                         Text(
                             text = "负债/待还 ${CurrencySpec.CNY.formatMinor(netWorth.totalLiabilitiesCnyMinor)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
                         )
                     }
                     if (netWorth.missingRateCurrencies.isNotEmpty()) {
                         Text(
                             text = "提示：${netWorth.missingRateCurrencies.joinToString("/")} 缺少本地汇率，暂未计入折合净资产",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                         )
                     }
                 }
@@ -135,82 +178,99 @@ fun AccountsScreen(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showCreateDialog = true }) {
-                        Text("+ 新增账户")
-                    }
-                    OutlinedButton(
-                        onClick = onStartTransfer,
-                        enabled = accounts.size >= 2
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { showCreateDialog = true },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("+ 新增账户")
+                }
+                OutlinedButton(
+                    onClick = onStartTransfer,
+                    enabled = accounts.size >= 2,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("内部转账 / 还款")
+                }
+            }
+        }
+
+        // First-time dismissible bank card auto-discovery tip
+        if (!prefs.bankDiscoveryTipDismissed) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = cardContainerAlpha)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("发起内部转账")
+                        Text(
+                            text = "收到带银行名和 4 位卡尾号的付款提醒时，会自动为你建卡归类；也可手动提前添加。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch { preferencesStore.setBankDiscoveryTipDismissed(true) }
+                            },
+                            modifier = Modifier.heightIn(min = 44.dp)
+                        ) {
+                            Text("知道了")
+                        }
                     }
                 }
+            }
+        }
+
+        // Asset Accounts Group
+        if (assetAccounts.isNotEmpty()) {
+            item {
                 Text(
-                    text = "提示：收到带银行名和 4 位卡尾号的付款提醒时，会自动为你建卡归类；也可手动提前添加。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "资产账户",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, start = 2.dp)
+                )
+            }
+            items(assetAccounts, key = { it.id }) { acc ->
+                SlimAccountCard(
+                    account = acc,
+                    cardColors = cardColors,
+                    onClick = { onSelectAccount(acc.id) }
                 )
             }
         }
 
-        items(accounts, key = { it.id }) { acc ->
-            val curr = CurrencySpec.of(acc.currencyCode)
-            val accType = AccountType.valueOf(acc.type)
-            val keywords = remember(acc.matchKeywords) { KeywordJsonCodec.decode(acc.matchKeywords) }
-
-            Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = acc.name + if (acc.isDefault) "（默认）" else "",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${LedgerAnalytics.accountTypeDisplayName(accType)} · ${curr.displayName} (${curr.code})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = curr.formatMinor(acc.currentBalanceMinor),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (acc.currentBalanceMinor < 0L) hajimiColors.expenseText else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    if (keywords.isNotEmpty()) {
-                        Text(
-                            text = "自动匹配关键词：${keywords.joinToString(" / ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(onClick = { calibratingAccount = acc }) {
-                            Text("校准余额")
-                        }
-                        TextButton(onClick = { editingAccount = acc }) {
-                            Text("编辑")
-                        }
-                    }
-                }
+        // Liability Accounts Group (花呗, 信用卡, 信用/负债)
+        if (liabilityAccounts.isNotEmpty()) {
+            item {
+                Text(
+                    text = "负债账户",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, start = 2.dp)
+                )
+            }
+            items(liabilityAccounts, key = { it.id }) { acc ->
+                SlimAccountCard(
+                    account = acc,
+                    cardColors = cardColors,
+                    onClick = { onSelectAccount(acc.id) }
+                )
             }
         }
 
+        // Bottom clearance for FAB
         item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 
@@ -238,17 +298,274 @@ fun AccountsScreen(
             }
         )
     }
+}
 
-    editingAccount?.let { target ->
+@Composable
+private fun SlimAccountCard(
+    account: AccountWithBalanceRow,
+    cardColors: androidx.compose.material3.CardColors,
+    onClick: () -> Unit
+) {
+    val hajimiColors = LocalHajimiColors.current
+    val curr = CurrencySpec.of(account.currencyCode)
+    val accType = AccountType.valueOf(account.type)
+    val brandColor = HajimiIcons.accountBrandColor(accType, account.name)
+    val glyph = HajimiIcons.accountBadgeGlyph(accType, account.name)
+    val balanceColor = when {
+        account.currentBalanceMinor == 0L -> hajimiColors.neutralAmountText
+        account.currentBalanceMinor < 0L -> hajimiColors.expenseText
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = cardColors
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(brandColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = glyph,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = account.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (account.isDefault) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "默认",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "${LedgerAnalytics.accountTypeDisplayName(accType)} · ${curr.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = curr.formatMinor(account.currentBalanceMinor),
+                style = MaterialTheme.typography.titleMedium.tabularNums(),
+                fontWeight = FontWeight.Bold,
+                color = balanceColor
+            )
+            Icon(
+                imageVector = HajimiIcons.ChevronRight,
+                contentDescription = "查看账户详情",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountDetailView(
+    account: AccountWithBalanceRow,
+    allAccounts: List<AccountWithBalanceRow>,
+    repository: LedgerRepository,
+    onBack: () -> Unit,
+    onEditTransaction: (Long) -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val hajimiColors = LocalHajimiColors.current
+    val curr = CurrencySpec.of(account.currencyCode)
+    val accType = AccountType.valueOf(account.type)
+    val keywords = remember(account.matchKeywords) { KeywordJsonCodec.decode(account.matchKeywords) }
+    val accountTxs by repository.observeTransactionsByAccount(account.id).collectAsState(initial = emptyList())
+    val categories by repository.observeAllCategories().collectAsState(initial = emptyList())
+    val accountsById = remember(allAccounts) { allAccounts.associateBy { it.id } }
+    val categoriesById = remember(categories) { categories.associateBy { it.id } }
+
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showCalibrateDialog by remember { mutableStateOf(false) }
+
+    val cardContainerAlpha = if (hajimiColors.hasCustomBackground) 0.90f else 1f
+    val cardColors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
+    )
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("‹ 返回账户")
+            }
+            Text(
+                text = account.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(HajimiIcons.accountBrandColor(accType, account.name)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = HajimiIcons.accountBadgeGlyph(accType, account.name),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (accType.isLiability) "当前待还 / 余额" else "当前余额",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = curr.formatMinor(account.currentBalanceMinor),
+                                    style = MaterialTheme.typography.headlineSmall.tabularNums(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = when {
+                                        account.currentBalanceMinor == 0L -> hajimiColors.neutralAmountText
+                                        account.currentBalanceMinor < 0L -> hajimiColors.expenseText
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${LedgerAnalytics.accountTypeDisplayName(accType)} · ${curr.displayName}" +
+                                if (account.isDefault) " · 默认账户" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (keywords.isNotEmpty()) {
+                            Text(
+                                text = "自动匹配关键词：${keywords.joinToString(" / ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showCalibrateDialog = true },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("校准余额")
+                            }
+                            OutlinedButton(
+                                onClick = { showEditDialog = true },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("编辑名称/关键词")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "该账户流水（${accountTxs.size} 笔）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (accountTxs.isEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
+                        Text(
+                            text = "该账户暂无关联流水记录。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(accountTxs, key = { "acc_tx_${it.id}" }) { tx ->
+                    TransactionRowCard(
+                        tx = tx,
+                        accountName = accountsById[tx.accountId]?.name ?: "账户#${tx.accountId}",
+                        targetAccountName = tx.targetAccountId?.let { accountsById[it]?.name },
+                        categoryName = tx.categoryId?.let { categoriesById[it]?.name },
+                        cardColors = cardColors,
+                        onClick = { onEditTransaction(tx.id) }
+                    )
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(96.dp)) }
+        }
+    }
+
+    if (showEditDialog) {
         EditAccountDialog(
-            account = target,
-            onDismiss = { editingAccount = null },
-            onSave = { name, keywords, isDefault ->
+            account = account,
+            onDismiss = { showEditDialog = false },
+            onSave = { name, kws, isDefault ->
                 scope.launch {
                     runCatching {
-                        repository.updateAccountDetails(target.id, name, keywords, isDefault)
+                        repository.updateAccountDetails(account.id, name, kws, isDefault)
                     }.onSuccess {
-                        editingAccount = null
+                        showEditDialog = false
                         onShowMessage("已更新账户「$name」")
                     }.onFailure {
                         onShowMessage(it.message ?: "更新失败")
@@ -258,17 +575,17 @@ fun AccountsScreen(
         )
     }
 
-    calibratingAccount?.let { target ->
+    if (showCalibrateDialog) {
         CalibrateBalanceDialog(
-            account = target,
-            onDismiss = { calibratingAccount = null },
+            account = account,
+            onDismiss = { showCalibrateDialog = false },
             onConfirm = { newBalanceMinor ->
                 scope.launch {
                     runCatching {
-                        repository.calibrateAccountBalance(target.id, newBalanceMinor)
+                        repository.calibrateAccountBalance(account.id, newBalanceMinor)
                     }.onSuccess {
-                        calibratingAccount = null
-                        onShowMessage("已校准「${target.name}」当前余额")
+                        showCalibrateDialog = false
+                        onShowMessage("已校准「${account.name}」当前余额")
                     }.onFailure {
                         onShowMessage(it.message ?: "校准失败")
                     }
@@ -334,7 +651,7 @@ private fun CreateAccountDialog(
                 OutlinedTextField(
                     value = initialBalanceText,
                     onValueChange = { initialBalanceText = it },
-                    label = { Text("当前初始余额（${selectedCurrency.code}，信用卡负债可填负数）") },
+                    label = { Text("当前初始余额（负债可填负数）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -367,8 +684,7 @@ private fun CreateAccountDialog(
                         error = "请输入合法余额数字（如 0 或 5000.00 或 -1200.50）"
                         return@Button
                     }
-                    val keywords = splitKeywords(keywordsText)
-                    onCreate(trimmed, selectedType, selectedCurrency, initMinor, keywords, isDefault)
+                    onCreate(trimmed, selectedType, selectedCurrency, initMinor, splitKeywords(keywordsText), isDefault)
                 }
             ) {
                 Text("创建")
@@ -466,7 +782,7 @@ private fun CalibrateBalanceDialog(
                 OutlinedTextField(
                     value = targetInput,
                     onValueChange = { targetInput = it },
-                    label = { Text("实际当前余额（${curr.code}，信用卡负债填负数）") },
+                    label = { Text("实际当前余额（${curr.code}，负债填负数）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

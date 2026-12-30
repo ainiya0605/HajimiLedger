@@ -514,7 +514,7 @@ class CapturePipelineIntegrationTest {
     fun `unknown bank card auto-creates account once on commit, upgrades L3 merge, and avoids orphans on missing rate`() = runTest {
         repository.ensureSeeded()
         val initialCount = repository.getActiveAccountBalances().size
-        assertEquals(3, initialCount)
+        assertEquals(4, initialCount)
 
         // 1. First WeChat alert on default 微信零钱
         val wxEvent = RawCaptureEvent(
@@ -527,7 +527,7 @@ class CapturePipelineIntegrationTest {
         )
         val res1 = orchestrator.process(wxEvent) as CaptureProcessResult.Committed
         val booked = res1.commitResult as AutoCommitResult.Booked
-        assertEquals(3, repository.getActiveAccountBalances().size)
+        assertEquals(4, repository.getActiveAccountBalances().size)
 
         // 2. Bank official WeChat alert arrives 4s later with NEW card tail 6688 -> auto-creates 招行储蓄卡(6688) and upgrades L3!
         val bankEvent = RawCaptureEvent(
@@ -541,7 +541,7 @@ class CapturePipelineIntegrationTest {
         val res2 = orchestrator.process(bankEvent) as CaptureProcessResult.Committed
         assertTrue(res2.commitResult is AutoCommitResult.Merged)
         val afterMergeAccounts = repository.getActiveAccountBalances()
-        assertEquals(4, afterMergeAccounts.size)
+        assertEquals(5, afterMergeAccounts.size)
         val autoCard = afterMergeAccounts.first { it.name == "招行储蓄卡(6688)" }
         val mergedTx = repository.getTransactionById(booked.transactionId)!!
         assertEquals(autoCard.id, mergedTx.accountId)
@@ -556,7 +556,7 @@ class CapturePipelineIntegrationTest {
             sourceInstanceKey = "notif:cmb_autodisc@2"
         )
         orchestrator.process(secondCharge)
-        assertEquals(4, repository.getActiveAccountBalances().size)
+        assertEquals(5, repository.getActiveAccountBalances().size)
 
         // 4. Foreign-currency alert missing local rate on brand-new card tail 7788 MUST NOT leave an orphan card account
         database.openHelper.writableDatabase.execSQL("DELETE FROM exchange_rates WHERE currencyCode = 'EUR'")
@@ -570,7 +570,7 @@ class CapturePipelineIntegrationTest {
         )
         val res4 = orchestrator.process(eurMissing) as CaptureProcessResult.Committed
         assertTrue(res4.commitResult is AutoCommitResult.PendingUserInput)
-        assertEquals("Missing-rate PendingUserInput MUST NOT auto-create an orphan card account", 4, repository.getActiveAccountBalances().size)
+        assertEquals("Missing-rate PendingUserInput MUST NOT auto-create an orphan card account", 5, repository.getActiveAccountBalances().size)
 
         // 5. User-edited transaction MUST block auto-discovery card creation & account overwrite on later bank alert
         val editedTxId = booked.transactionId
@@ -586,7 +586,7 @@ class CapturePipelineIntegrationTest {
         )
         val res5 = orchestrator.process(lateBankNewCard) as CaptureProcessResult.Committed
         assertTrue(res5.commitResult is AutoCommitResult.IgnoredDuplicate)
-        assertEquals("User-edited L3 target MUST NOT auto-create a card account", 4, repository.getActiveAccountBalances().size)
+        assertEquals("User-edited L3 target MUST NOT auto-create a card account", 5, repository.getActiveAccountBalances().size)
         assertEquals(editedAccountBefore, repository.getTransactionById(editedTxId)!!.accountId)
     }
 

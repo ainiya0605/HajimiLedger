@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -34,34 +35,36 @@ class MainActivityLaunchTest {
     @Test
     fun `launches MainActivity, navigates across all 4 tabs, and opens manual entry dialog`() {
         composeRule.onNodeWithText("基米记米").assertIsDisplayed()
-        composeRule.onNodeWithText("纯本地离线自动记账").assertIsDisplayed()
-        composeRule.onNodeWithText("零网络权限保护").assertIsDisplayed()
+        composeRule.onNodeWithText("零网络权限").assertIsDisplayed()
+        composeRule.onAllNodesWithText("明细")[0].assertIsDisplayed()
 
         // Navigate across all 4 bottom tabs cleanly
         composeRule.onNodeWithText("统计").performClick()
         composeRule.onNodeWithText("支出分析").assertIsDisplayed()
 
         composeRule.onNodeWithText("账户").performClick()
-        composeRule.onNodeWithText("账户与资产").assertIsDisplayed()
+        composeRule.onNodeWithText("净资产总览").assertIsDisplayed()
 
         composeRule.onNodeWithText("设置").performClick()
-        composeRule.onNodeWithText("界面风格切换（4 套主题任选）").assertIsDisplayed()
+        composeRule.onNodeWithText("界面风格").assertIsDisplayed()
 
         // Navigate into a Settings sub-page and verify system Back returns to Settings OVERVIEW
         composeRule.onNode(hasScrollAction())
-            .performScrollToNode(hasText("外币参考汇率管理（USD / EUR / JPY / HKD 等）"))
-        composeRule.onNodeWithText("外币参考汇率管理（USD / EUR / JPY / HKD 等）").performClick()
-        composeRule.onNodeWithText("本地外币参考汇率").assertIsDisplayed()
+            .performScrollToNode(hasText("外币参考汇率"))
+        composeRule.onNodeWithText("外币参考汇率").performClick()
+        composeRule.waitForIdle()
+        assertEquals(SettingsSubPage.EXCHANGE_RATES, composeRule.activity.settingsSubPage)
+        composeRule.onNodeWithText("‹ 返回设置").assertIsDisplayed()
         composeRule.runOnUiThread {
             composeRule.activity.onBackPressedDispatcher.onBackPressed()
         }
         composeRule.waitForIdle()
         assertEquals(SettingsSubPage.OVERVIEW, composeRule.activity.settingsSubPage)
-        composeRule.onNodeWithText("设置与个性化").assertIsDisplayed()
+        composeRule.onNodeWithText("界面风格").assertIsDisplayed()
 
         composeRule.onNodeWithText("明细").performClick()
-        composeRule.onNodeWithText("+ 记一笔").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("手动记一笔").assertIsDisplayed()
+        composeRule.onNodeWithText("记一笔").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("保存记账").assertIsDisplayed()
     }
 
     @Test
