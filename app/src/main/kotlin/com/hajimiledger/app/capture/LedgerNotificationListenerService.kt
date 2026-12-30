@@ -17,24 +17,57 @@ class LedgerNotificationListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        isConnected = true
+        (application as? HajimiLedgerApp)?.container?.diagnosticLogger?.log("NOTIF_SVC", "onListenerConnected")
+    }
+
+    override fun onListenerDisconnected() {
+        isConnected = false
+        (application as? HajimiLedgerApp)?.container?.diagnosticLogger?.log("NOTIF_SVC", "onListenerDisconnected")
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val rawEvent = extractRawEvent(sbn, selfPackageName = packageName) ?: return
+        val app = application as? HajimiLedgerApp
+        val pkg = sbn.packageName.orEmpty()
+        val rawEvent = extractRawEvent(sbn, selfPackageName = packageName)
+        if (rawEvent == null) {
+            if (pkg != packageName && SupportedPackages.isAllowed(CaptureChannel.NOTIFICATION, pkg)) {
+                val flags = sbn.notification?.flags ?: 0
+                app?.container?.diagnosticLogger?.log("NOTIF_SKIP", "pkg=$pkg flags=$flags (summary/ongoing/empty)")
+            }
+            return
+        }
 
-        val app = application as? HajimiLedgerApp ?: return
+        app?.container?.diagnosticLogger?.log(
+            "NOTIF_IN",
+            "pkg=${rawEvent.packageName} title=${rawEvent.title} text=${rawEvent.text}"
+        )
+        if (app == null) return
         serviceScope.launch {
             runCatching {
                 app.container.captureOrchestrator.process(rawEvent)
+            }.onFailure { err ->
+                app.container.diagnosticLogger.log("NOTIF_ERR", "pkg=$pkg err=${err.javaClass.simpleName}:${err.message}")
             }
         }
     }
 
     override fun onDestroy() {
+        isConnected = false
+        (application as? HajimiLedgerApp)?.container?.diagnosticLogger?.log("NOTIF_SVC", "onDestroy")
         serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        @Volatile
+        var isConnected: Boolean = false
+            private set
+
         /**
          * Pure extraction helper testable in Robolectric without requiring system Binder IPC.
          */

@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hajimiledger.app.R
+import com.hajimiledger.app.HajimiLedgerApp
 import com.hajimiledger.app.capture.AndroidOemProfile
 import com.hajimiledger.app.capture.PermissionHealthChecker
 import com.hajimiledger.app.data.AppPreferences
@@ -217,8 +218,9 @@ fun PermissionHealthScreen(
         // Live 5-item Permission Health Checklist
         PermissionItemCard(
             title = "1. 通知使用权（必选核心）",
-            description = "捕获微信/支付宝/云闪付/银行 App/微信银行公众号/各品牌短信与外币扣款通知（零短信权限）。",
+            description = "捕获微信/支付宝/云闪付/银行 App/微信银行公众号/购物平台/各品牌短信与外币扣款通知（零短信权限）。",
             granted = health.notificationListenerGranted,
+            connectedWarning = health.notificationListenerGranted && !health.notificationListenerConnected,
             actionLabel = "前往开启",
             onAction = {
                 PermissionHealthChecker.launchSafely(
@@ -236,6 +238,7 @@ fun PermissionHealthScreen(
                 "仅白名单监听微信/支付宝支付完成页，补齐扫码不弹通知的盲区，严格跳过密码框。"
             },
             granted = health.accessibilityServiceEnabled,
+            connectedWarning = health.accessibilityServiceEnabled && !health.accessibilityServiceConnected,
             actionLabel = "前往开启",
             onAction = {
                 PermissionHealthChecker.launchSafely(
@@ -284,6 +287,18 @@ fun PermissionHealthScreen(
                 )
             }
         )
+
+        val diagLogger = remember(context) {
+            (context.applicationContext as? HajimiLedgerApp)?.container?.diagnosticLogger
+        }
+        if (diagLogger != null) {
+            DiagnosticLogExportCard(
+                diagnosticLogger = diagLogger,
+                onShowMessage = { msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 }
 
@@ -292,9 +307,20 @@ private fun PermissionItemCard(
     title: String,
     description: String,
     granted: Boolean,
+    connectedWarning: Boolean = false,
     actionLabel: String,
     onAction: () -> Unit
 ) {
+    val statusText = when {
+        connectedWarning -> "状态：系统显示已开启，但服务未连接（覆盖安装后请关开一次）"
+        granted -> "状态：已就绪"
+        else -> "状态：未开启"
+    }
+    val statusColor = when {
+        connectedWarning -> MaterialTheme.colorScheme.error
+        granted -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.error
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -311,13 +337,13 @@ private fun PermissionItemCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = if (granted) "状态：已就绪" else "状态：未开启",
+                    text = statusText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    color = statusColor
                 )
             }
             if (granted) {
-                OutlinedButton(onClick = onAction) { Text("检查") }
+                OutlinedButton(onClick = onAction) { Text(if (connectedWarning) "去重开" else "检查") }
             } else {
                 Button(onClick = onAction) { Text(actionLabel) }
             }

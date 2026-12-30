@@ -805,4 +805,33 @@ class CaptureParserEngineTest {
             )
         }
     }
+
+    @Test
+    fun `37 WeChat red packet and transfer wording variants parse while casual red-packet chat stays unmatched`() {
+        val redPacketAcc = assertMatched(
+            acc(SupportedPackages.WECHAT, "微信红包", "红包已发出\n¥8.88\n零钱")
+        )
+        assertEquals(TransactionType.EXPENSE, redPacketAcc.type)
+        assertEquals(888L, redPacketAcc.originalAmountMinor)
+        assertEquals("微信红包", redPacketAcc.merchantNormalized)
+
+        val redPacketNotif = assertMatched(
+            notif(SupportedPackages.WECHAT, "微信支付", "微信红包凭证：已扣款¥6.66")
+        )
+        assertEquals(TransactionType.EXPENSE, redPacketNotif.type)
+        assertEquals(666L, redPacketNotif.originalAmountMinor)
+
+        val transferInitiate = assertMatched(
+            acc(SupportedPackages.WECHAT, "微信转账", "转账已发起\n你已向张三发起转账\n待对方确认收款\n¥88.00")
+        )
+        assertEquals(TransactionType.EXPENSE, transferInitiate.type)
+        assertEquals(8_800L, transferInitiate.originalAmountMinor)
+        assertEquals("张三", transferInitiate.merchantNormalized)
+
+        // Casual chat mentioning red packet MUST stay Unmatched!
+        val casualRedPacketChat = engine.parse(
+            notif(SupportedPackages.WECHAT, "小明", "[微信红包] 恭喜发财，大吉大利，记得发20元")
+        )
+        assertTrue("Casual red-packet chat must remain Unmatched, got $casualRedPacketChat", casualRedPacketChat is ParseOutcome.Unmatched)
+    }
 }

@@ -20,7 +20,9 @@ data class PermissionHealthSnapshot(
     val accessibilityServiceEnabled: Boolean,
     val postNotificationsGranted: Boolean,
     val overlayPermissionGranted: Boolean,
-    val batteryOptimizationIgnored: Boolean
+    val batteryOptimizationIgnored: Boolean,
+    val notificationListenerConnected: Boolean = false,
+    val accessibilityServiceConnected: Boolean = false
 )
 
 /**
@@ -34,7 +36,9 @@ object PermissionHealthChecker {
             accessibilityServiceEnabled = isAccessibilityServiceEnabled(context),
             postNotificationsGranted = isPostNotificationsGranted(context),
             overlayPermissionGranted = Settings.canDrawOverlays(context),
-            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context)
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+            notificationListenerConnected = LedgerNotificationListenerService.isConnected,
+            accessibilityServiceConnected = LedgerAccessibilityService.isConnected
         )
     }
 

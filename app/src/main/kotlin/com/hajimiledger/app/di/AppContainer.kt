@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.hajimiledger.app.capture.CaptureOrchestrator
 import com.hajimiledger.app.data.AppPreferencesStore
+import com.hajimiledger.app.data.DiagnosticLogger
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.data.db.HajimiLedgerDatabase
 import com.hajimiledger.app.interaction.BookingNotificationManager
@@ -26,6 +27,7 @@ class AppContainer(context: Context) {
     val database: HajimiLedgerDatabase = HajimiLedgerDatabase.create(appContext)
     val repository: LedgerRepository = LedgerRepository(database)
     val preferencesStore: AppPreferencesStore = AppPreferencesStore(appContext)
+    val diagnosticLogger: DiagnosticLogger = DiagnosticLogger(appContext, appScope)
     val parserEngine: CaptureParserEngine = CaptureParserEngine()
     val eventDebouncer: EventDebouncer = EventDebouncer()
     val bookingNotificationManager: BookingNotificationManager = BookingNotificationManager(appContext)
@@ -44,7 +46,8 @@ class AppContainer(context: Context) {
                 runCatching { block() }
             }
         },
-        burstClockMs = { SystemClock.elapsedRealtime() }
+        burstClockMs = { SystemClock.elapsedRealtime() },
+        diagnosticLog = { tag, message -> diagnosticLogger.log(tag, message) }
     )
 
     fun initializeOnStartup() {

@@ -217,6 +217,49 @@ class CaptureServicesAndPermissionsTest {
         Shadows.shadowOf(transferRoot).addChild(transferHeader)
         Shadows.shadowOf(transferRoot).addChild(transferAmt)
         assertNotNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(transferRoot))
+
+        // Diagnostic sampler skips ordinary chat (even mentioning "红包" + "20元") and only captures relevant lines on strict UI screens
+        assertNull(AccessibilityNodeTextExtractor.extractPaymentHintSample(chatRoot))
+        val chatWithRpWord = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = true }
+        val chatRpLine = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "小明：今天发红包给你20元"
+        }
+        val chatSecretNeighbor = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "这是旁边的一条私聊消息"
+        }
+        Shadows.shadowOf(chatWithRpWord).addChild(chatRpLine)
+        Shadows.shadowOf(chatWithRpWord).addChild(chatSecretNeighbor)
+        assertNull(AccessibilityNodeTextExtractor.extractPaymentHintSample(chatWithRpWord))
+
+        val rpRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = true }
+        val rpTitle = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "塞钱进红包"
+        }
+        val rpAmt = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "¥8.88"
+        }
+        val rpUnrelated = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "无关的聊天文本"
+        }
+        val rpChatWithSymbol = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "小明：转我¥20买奶茶"
+        }
+        Shadows.shadowOf(rpRoot).addChild(rpTitle)
+        Shadows.shadowOf(rpRoot).addChild(rpAmt)
+        Shadows.shadowOf(rpRoot).addChild(rpUnrelated)
+        Shadows.shadowOf(rpRoot).addChild(rpChatWithSymbol)
+        val sampled = AccessibilityNodeTextExtractor.extractPaymentHintSample(rpRoot)
+        assertNotNull(sampled)
+        assertTrue(sampled!!.contains("塞钱进红包"))
+        assertTrue(sampled.contains("¥8.88"))
+        assertTrue("Unrelated neighbor line must not be logged", !sampled.contains("无关的聊天文本"))
+        assertTrue("Adjacent chat line with currency symbol must not be logged", !sampled.contains("转我¥20"))
     }
 
     @Test

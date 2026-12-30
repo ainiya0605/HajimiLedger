@@ -66,7 +66,8 @@ class CaptureOrchestrator(
     private val canDrawOverlays: () -> Boolean,
     private val launchAsync: (suspend () -> Unit) -> Unit,
     private val accessibilityBurstWindowMs: Long = DEFAULT_ACCESSIBILITY_BURST_WINDOW_MS,
-    private val burstClockMs: (RawCaptureEvent) -> Long = { it.occurredAtEpochMs }
+    private val burstClockMs: (RawCaptureEvent) -> Long = { it.occurredAtEpochMs },
+    private val diagnosticLog: (String, String) -> Unit = { _, _ -> }
 ) {
     private val processMutex = Mutex()
     private val burstStateLock = Any()
@@ -90,10 +91,12 @@ class CaptureOrchestrator(
     suspend fun process(event: RawCaptureEvent): CaptureProcessResult = processMutex.withLock {
         val prefs = preferencesStore.preferencesFlow.first()
         if (!prefs.autoCaptureEnabled) {
+            diagnosticLog("ORCH", "DISABLED pkg=${event.packageName} ch=${event.channel}")
             return@withLock CaptureProcessResult.Disabled
         }
 
         if (debouncer.shouldDrop(event)) {
+            diagnosticLog("ORCH", "DEBOUNCED_L1 pkg=${event.packageName} ch=${event.channel}")
             return@withLock CaptureProcessResult.Debounced
         }
 
@@ -103,6 +106,7 @@ class CaptureOrchestrator(
                 // Non-whitelisted packages are silently ignored without writing capture_logs (SPEC.md §4.2)
                 val shouldLog = !parseOutcome.reason.startsWith("UNSUPPORTED_PACKAGE:")
                 if (shouldLog) {
+                    diagnosticLog("PARSE", "IGNORED ch=${event.channel} pkg=${event.packageName} reason=${parseOutcome.reason}")
                     repository.recordCaptureLog(
                         channel = event.channel,
                         packageName = event.packageName,
@@ -115,6 +119,7 @@ class CaptureOrchestrator(
                 return@withLock CaptureProcessResult.IgnoredByFilter(parseOutcome.reason, logged = shouldLog)
             }
             is ParseOutcome.Unmatched -> {
+                diagnosticLog("PARSE", "UNMATCHED ch=${event.channel} pkg=${event.packageName} reason=${parseOutcome.reason}")
                 repository.recordCaptureLog(
                     channel = event.channel,
                     packageName = event.packageName,
@@ -125,7 +130,14 @@ class CaptureOrchestrator(
                 )
                 return@withLock CaptureProcessResult.Unmatched(parseOutcome.reason)
             }
-            is ParseOutcome.Matched -> parseOutcome.candidate
+            is ParseOutcome.Matched -> {
+                val c = parseOutcome.candidate
+                diagnosticLog(
+                    "PARSE",
+                    "MATCHED ch=${event.channel} pkg=${event.packageName} rule=${c.matchedRuleId} type=${c.type} amt=${c.originalCurrency.formatMinor(c.originalAmountMinor)} merchant=${c.merchantNormalized}"
+                )
+                c
+            }
         }
 
         // Collapse rapid Accessibility redraw bursts with the same (package, type, currency, amount)
@@ -151,6 +163,7 @@ class CaptureOrchestrator(
                 incomingTradeNo = candidate.externalTradeNo
             )
         ) {
+            diagnosticLog("ORCH", "DEBOUNCED_BURST pkg=${event.packageName} type=${candidate.type} amt=${candidate.originalCurrency.formatMinor(candidate.originalAmountMinor)}")
             return@withLock CaptureProcessResult.Debounced
         }
 
@@ -277,6 +290,7 @@ class CaptureOrchestrator(
             )
         }
         dispatchNotificationForCommit(commitResult, candidate.merchantNormalized, fellBackFromOverlay = fellBack)
+        diagnosticLog("COMMIT", "result=$commitResult fellBack=$fellBack")
         CaptureProcessResult.Committed(commitResult, fellBackFromOverlay = fellBack)
     }
 

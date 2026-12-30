@@ -41,8 +41,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,15 +55,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hajimiledger.app.HajimiLedgerApp
 import com.hajimiledger.app.capture.CaptureOrchestrator
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppPreferencesStore
 import com.hajimiledger.app.data.AppThemeStyle
+import com.hajimiledger.app.data.DiagnosticLogger
 import com.hajimiledger.app.data.InteractionMode
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.interaction.BookingNotificationManager
@@ -586,6 +593,19 @@ private fun SettingsOverviewContent(
         }
 
         item {
+            val diagLogger = remember(context) {
+                (context.applicationContext as? HajimiLedgerApp)?.container?.diagnosticLogger
+            }
+            if (diagLogger != null) {
+                DiagnosticLogExportCard(
+                    diagnosticLogger = diagLogger,
+                    onShowMessage = onShowMessage,
+                    cardColors = cardColors
+                )
+            }
+        }
+
+        item {
             val versionInfoText = remember(context) {
                 runCatching {
                     val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -756,6 +776,135 @@ private data class QuadColors(
     val accent: Color,
     val ink: Color
 )
+
+@Composable
+internal fun DiagnosticLogExportCard(
+    diagnosticLogger: DiagnosticLogger,
+    onShowMessage: (String) -> Unit,
+    cardColors: androidx.compose.material3.CardColors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surface
+    )
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var selectedDays by remember { mutableIntStateOf(3) }
+    var summary by remember { mutableStateOf(diagnosticLogger.summary()) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, diagnosticLogger) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                summary = diagnosticLogger.summary()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val exportLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val content = withContext(Dispatchers.IO) {
+                    diagnosticLogger.exportRangeText(days = selectedDays)
+                }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开目标文件")
+                }
+            }.onSuccess {
+                onShowMessage("已导出近 $selectedDays 天诊断日志")
+            }.onFailure { err ->
+                onShowMessage(err.message ?: "导出日志失败")
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("诊断日志", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "按天保留近 14 天（当前 ${summary.fileCount} 个文件 · ${summary.formatHumanSize()}）。仅记录服务连接状态与脱敏后的支付/转账识别过程，方便排查漏记。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(1 to "今天", 3 to "近 3 天", 7 to "近 7 天", 14 to "近 14 天").forEach { (days, label) ->
+                    FilterChip(
+                        selected = selectedDays == days,
+                        onClick = { selectedDays = days },
+                        label = { Text(label, maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+            val fileName = remember(selectedDays) { diagnosticLogger.suggestedExportFileName(selectedDays) }
+            Text(
+                text = "导出文件名：$fileName",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        exportLogLauncher.launch(diagnosticLogger.suggestedExportFileName(selectedDays))
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text("导出 .log 日志")
+                }
+                OutlinedButton(
+                    onClick = { showClearConfirm = true },
+                    enabled = summary.fileCount > 0,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("清空")
+                }
+            }
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空全部诊断日志？") },
+            text = {
+                Text(
+                    text = "将删除应用本地保存的 ${summary.fileCount} 个诊断日志文件（不影响账本数据）。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) { diagnosticLogger.clearAll() }
+                            summary = diagnosticLogger.summary()
+                            onShowMessage("已清空诊断日志")
+                        }
+                    }
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+}
 
 @Composable
 private fun RadioOptionRow(

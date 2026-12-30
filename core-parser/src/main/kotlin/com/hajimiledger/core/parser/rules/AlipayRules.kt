@@ -27,8 +27,12 @@ class AlipayAccessibilityRule : CaptureRule {
             combined.contains("到账成功") ||
             combined.contains("转账成功") ||
             combined.contains("已发起转账") ||
+            combined.contains("转账已发起") ||
             combined.contains("已转账") ||
             combined.contains("已转给") ||
+            combined.contains("红包已发出") ||
+            combined.contains("已发出红包") ||
+            combined.contains("塞钱成功") ||
             combined.contains("交易成功")
         if (!hasStrongCompletionHeader &&
             (combined.contains("我的订单") || combined.contains("全部订单"))
@@ -41,8 +45,10 @@ class AlipayAccessibilityRule : CaptureRule {
             combined.contains("支付成功") || combined.contains("付款成功") ||
                 combined.contains("已付款") || combined.contains("转账成功") ||
                 combined.contains("已转账") || combined.contains("已发起转账") ||
-                combined.contains("已转给") || combined.contains("等待对方收款") ||
-                combined.contains("交易成功") ->
+                combined.contains("转账已发起") || combined.contains("已转给") ||
+                combined.contains("等待对方收款") || combined.contains("等待对方确认收款") ||
+                combined.contains("红包已发出") || combined.contains("已发出红包") ||
+                combined.contains("塞钱成功") || combined.contains("交易成功") ->
                 TransactionType.EXPENSE
             else -> return null
         }

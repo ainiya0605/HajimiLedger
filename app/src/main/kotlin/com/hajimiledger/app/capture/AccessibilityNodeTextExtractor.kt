@@ -25,10 +25,18 @@ object AccessibilityNodeTextExtractor {
         "转账成功",
         "已转账",
         "已发起转账",
+        "转账已发起",
         "等待朋友确认收款",
+        "等待对方确认收款",
         "待朋友收款",
-        "等待对方收款",
+        "待对方收款",
+        "待对方确认收款",
         "已转给",
+        "已转出",
+        "红包已发出",
+        "已发出红包",
+        "已发红包",
+        "塞钱成功",
         "交易成功"
     )
 
@@ -45,6 +53,16 @@ object AccessibilityNodeTextExtractor {
         "转账成功即"
     )
 
+    private val DIAGNOSTIC_STRICT_UI_REGEX = Regex(
+        "(?:塞钱进红包|微信转账|发起转账|待确认收款|等待.{0,6}收款|支付凭证|付款方式|支付方式|交易详情|账单详情|确认支付|立即支付|零钱支付|转账金额|红包金额|已发起|已发出|收款人|收款方|转账成功|支付成功|付款成功)"
+    )
+    private val DIAGNOSTIC_AMOUNT_REGEX = Regex(
+        "^[¥￥$€£₩]\\s*\\d+(?:\\.\\d{1,2})?$"
+    )
+    private val DIAGNOSTIC_ACCOUNT_LINE_REGEX = Regex(
+        "^(?:微信零钱|零钱|零钱通|花呗|余额宝)$|^(?:支付|付款)方式\\s*[:：]|.{0,12}(?:储蓄卡|信用卡|借记卡)\\(\\d{4}\\)$"
+    )
+
     fun extractPaymentScreenText(root: AccessibilityNodeInfo?): String? {
         if (root == null) return null
         val lines = ArrayList<String>(32)
@@ -53,11 +71,36 @@ object AccessibilityNodeTextExtractor {
         if (lines.isEmpty()) return null
 
         val hasCompletionHeader = lines.any { line ->
-            line.length <= 28 &&
+            line.length <= 40 &&
                 COMPLETION_MARKERS.any { line.contains(it) } &&
                 NON_HEADER_CONDITIONAL_PHRASES.none { line.contains(it) }
         }
         return if (hasCompletionHeader) lines.joinToString("\n") else null
+    }
+
+    /**
+     * Privacy-safe diagnostic sampler for troubleshooting missed WeChat/Alipay transfer or
+     * red-packet screens. Requires a strict payment/transfer system UI marker AND a standalone
+     * currency-symbol amount line, and returns ONLY the matched system UI lines (never chat lines
+     * that merely mention a currency symbol like "小明：转我¥20").
+     */
+    fun extractPaymentHintSample(root: AccessibilityNodeInfo?): String? {
+        if (root == null) return null
+        val lines = ArrayList<String>(32)
+        val visitedCount = IntArray(1)
+        collectVisibleLines(root, depth = 0, visitedCount = visitedCount, out = lines)
+        if (lines.isEmpty()) return null
+
+        val hasStrictUiMarker = lines.any { it.length <= 40 && DIAGNOSTIC_STRICT_UI_REGEX.containsMatchIn(it) }
+        val hasStandaloneAmount = lines.any { DIAGNOSTIC_AMOUNT_REGEX.matches(it) }
+        if (!hasStrictUiMarker || !hasStandaloneAmount) return null
+
+        val relevantLines = lines.filter { line ->
+            (line.length <= 40 && DIAGNOSTIC_STRICT_UI_REGEX.containsMatchIn(line)) ||
+                DIAGNOSTIC_AMOUNT_REGEX.matches(line) ||
+                DIAGNOSTIC_ACCOUNT_LINE_REGEX.matches(line)
+        }.take(6)
+        return relevantLines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     /**
