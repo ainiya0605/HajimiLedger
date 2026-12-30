@@ -260,6 +260,45 @@ class LedgerRepository(
     }
 
     /**
+     * Atomically records a manual transaction and an optional transfer fee expense inside one
+     * database transaction so both either commit together or roll back together.
+     * Returns all created transaction IDs (primary first, optional fee second).
+     */
+    suspend fun recordManualTransactionWithOptionalFee(
+        request: ManualTransactionRequest,
+        feeMinor: Long = 0L,
+        feeCategoryId: Long? = null
+    ): List<Long> = writeMutex.withLock {
+        val now = clockEpochMs()
+        database.withTransaction {
+            val primaryId = insertManualTransactionLocked(request, now, isUserEdited = false)
+            if (request.type == TransactionType.TRANSFER && feeMinor > 0L) {
+                val resolvedFeeCatId = feeCategoryId
+                    ?: categoryDao.findByKindAndName(CategoryKind.EXPENSE.name, "其他支出")?.id
+                    ?: throw InvalidLedgerOperationException("Missing expense category for transfer fee")
+                val feeId = insertManualTransactionLocked(
+                    request = ManualTransactionRequest(
+                        type = TransactionType.EXPENSE,
+                        originalAmountMinor = feeMinor,
+                        originalCurrency = request.originalCurrency,
+                        accountId = request.accountId,
+                        categoryId = resolvedFeeCatId,
+                        merchantRaw = "转账手续费",
+                        merchantNormalized = "转账手续费",
+                        note = "转账 #$primaryId 手续费",
+                        occurredAtEpochMs = request.occurredAtEpochMs
+                    ),
+                    now = now,
+                    isUserEdited = false
+                )
+                listOf(primaryId, feeId)
+            } else {
+                listOf(primaryId)
+            }
+        }
+    }
+
+    /**
      * Atomically completes a PENDING_USER_INPUT capture log (e.g., foreign-currency transaction
      * missing local exchange rate): optionally persists the user's reference rate, books the
      * transaction, learns the merchant->category rule, and updates the capture log to BOOKED.
@@ -494,6 +533,22 @@ class LedgerRepository(
             ) {
                 learnMerchantCategoryLocked(normalizedMerchant, request.type, request.categoryId, now)
             }
+        }
+    }
+
+    suspend fun softDeleteTransactions(ids: List<Long>): Int = writeMutex.withLock {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return@withLock 0
+        val now = clockEpochMs()
+        database.withTransaction {
+            var count = 0
+            for (id in distinctIds) {
+                if (transactionDao.softDelete(id, now) > 0) {
+                    transactionDao.clearDuplicateCandidateRefs(id, now)
+                    count++
+                }
+            }
+            count
         }
     }
 
@@ -1399,7 +1454,8 @@ class LedgerRepository(
      * for cross-table snapshot consistency. Uses Android SDK org.json only.
      */
     suspend fun exportAllActiveDataAsJson(): String = database.withTransaction {
-        val accounts = accountDao.getActiveWithBalancesOnce()
+        // Include archived accounts as well so active transactions referencing them restore cleanly
+        val accounts = accountDao.findAll()
         val categories = categoryDao.findAll()
         val rates = exchangeRateDao.findAll()
         val rules = merchantRuleDao.observeAll().first()
@@ -1418,7 +1474,6 @@ class LedgerRepository(
                             .put("type", a.type)
                             .put("currencyCode", a.currencyCode)
                             .put("initialBalanceMinor", a.initialBalanceMinor)
-                            .put("currentBalanceMinor", a.currentBalanceMinor)
                             .put("matchKeywords", a.matchKeywords)
                             .put("isDefault", a.isDefault)
                             .put("isArchived", a.isArchived)
@@ -1634,6 +1689,7 @@ class LedgerRepository(
         }
 
         database.withTransaction {
+            captureLogDao.clearAll()
             merchantRuleDao.deleteAll()
             transactionDao.deleteAll()
             exchangeRateDao.deleteAll()

@@ -173,6 +173,82 @@ class V02FeaturesTest {
     }
 
     @Test
+    fun `restore handles archived accounts referenced by active transactions and clears stale capture logs`() = runTest {
+        repository.ensureSeeded()
+        val archivedAccId = repository.createAccount(
+            name = "已归档旧卡",
+            type = AccountType.DEBIT_CARD,
+            currency = CurrencySpec.CNY
+        )
+        val foodCatId = database.categoryDao().findByKindAndName(CategoryKind.EXPENSE.name, "餐饮")!!.id
+        val txId = repository.recordManualTransaction(
+            ManualTransactionRequest(
+                type = TransactionType.EXPENSE,
+                originalAmountMinor = 4_500L,
+                originalCurrency = CurrencySpec.CNY,
+                accountId = archivedAccId,
+                categoryId = foodCatId,
+                merchantRaw = "老账单",
+                merchantNormalized = "老账单",
+                occurredAtEpochMs = fakeNow
+            )
+        )
+        // Archive the account AFTER creating an active transaction referencing it
+        val entity = database.accountDao().findById(archivedAccId)!!
+        database.accountDao().update(entity.copy(isArchived = true))
+
+        // Seed a stale capture log pointing at the old txId
+        database.captureLogDao().insert(
+            com.hajimiledger.app.data.db.CaptureLogEntity(
+                capturedAtEpochMs = fakeNow,
+                channel = "NOTIFICATION",
+                packageName = "com.tencent.mm",
+                title = "旧日志",
+                content = "测试",
+                status = "BOOKED",
+                matchedRuleId = "r1",
+                transactionId = txId,
+                reason = "old"
+            )
+        )
+
+        val snapshot = repository.exportAllActiveDataAsJson()
+        val restoredCount = repository.restoreFromJsonSnapshot(snapshot)
+        assertEquals(1, restoredCount)
+        assertEquals(0, database.captureLogDao().findRecentOnce(10).size)
+        val restoredAcc = database.accountDao().findById(archivedAccId)!!
+        assertTrue(restoredAcc.isArchived)
+    }
+
+    @Test
+    fun `recordManualTransactionWithOptionalFee creates and undoes transfer and fee atomically`() = runTest {
+        repository.ensureSeeded()
+        val accounts = repository.getActiveAccountBalances()
+        val fromAcc = accounts.first { it.name == "微信零钱" }
+        val toAcc = accounts.first { it.name == "花呗" }
+
+        val createdIds = repository.recordManualTransactionWithOptionalFee(
+            request = ManualTransactionRequest(
+                type = TransactionType.TRANSFER,
+                originalAmountMinor = 10_000L,
+                originalCurrency = CurrencySpec.CNY,
+                accountId = fromAcc.id,
+                targetAccountId = toAcc.id,
+                occurredAtEpochMs = fakeNow
+            ),
+            feeMinor = 100L
+        )
+        assertEquals(2, createdIds.size)
+        assertEquals(-10_100L, repository.getAccountWithBalance(fromAcc.id)!!.currentBalanceMinor)
+        assertEquals(10_000L, repository.getAccountWithBalance(toAcc.id)!!.currentBalanceMinor)
+
+        val undone = repository.softDeleteTransactions(createdIds)
+        assertEquals(2, undone)
+        assertEquals(0L, repository.getAccountWithBalance(fromAcc.id)!!.currentBalanceMinor)
+        assertEquals(0L, repository.getAccountWithBalance(toAcc.id)!!.currentBalanceMinor)
+    }
+
+    @Test
     fun `AppLockManager hashes PIN with random salt and verifies securely`() {
         val hash1 = AppLockManager.hashPin("123456")
         val hash2 = AppLockManager.hashPin("123456")

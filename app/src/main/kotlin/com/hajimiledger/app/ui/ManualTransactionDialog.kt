@@ -95,7 +95,7 @@ fun ManualTransactionDialog(
     repository: LedgerRepository,
     initialType: TransactionType = TransactionType.EXPENSE,
     onDismiss: () -> Unit,
-    onBooked: (txId: Long, formattedAmount: String) -> Unit
+    onBooked: (txIds: List<Long>, formattedAmount: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -756,8 +756,11 @@ fun ManualTransactionDialog(
                                 } else {
                                     selectedCurrency
                                 }
-                                val txId = repository.recordManualTransaction(
-                                    ManualTransactionRequest(
+                                val fallbackExpenseCat = categories.firstOrNull {
+                                    it.kind == CategoryKind.EXPENSE && it.name == "其他支出"
+                                }?.id
+                                val createdIds = repository.recordManualTransactionWithOptionalFee(
+                                    request = ManualTransactionRequest(
                                         type = selectedType,
                                         originalAmountMinor = origMinor,
                                         originalCurrency = effectiveCurrency,
@@ -771,31 +774,14 @@ fun ManualTransactionDialog(
                                         note = noteInput.trim(),
                                         occurredAtEpochMs = selectedTimestampMs,
                                         learnCategoryRule = merchantNormalized.isNotEmpty() && selectedType != TransactionType.TRANSFER
-                                    )
+                                    ),
+                                    feeMinor = feeMinor,
+                                    feeCategoryId = fallbackExpenseCat
                                 )
-                                // Optional transfer fee booked cleanly as a separate expense on source account
-                                if (feeMinor > 0L) {
-                                    val fallbackExpenseCat = categories.firstOrNull {
-                                        it.kind == CategoryKind.EXPENSE && it.name == "其他支出"
-                                    }?.id
-                                    repository.recordManualTransaction(
-                                        ManualTransactionRequest(
-                                            type = TransactionType.EXPENSE,
-                                            originalAmountMinor = feeMinor,
-                                            originalCurrency = effectiveCurrency,
-                                            accountId = selectedAccountId!!,
-                                            categoryId = fallbackExpenseCat,
-                                            merchantRaw = "转账手续费",
-                                            merchantNormalized = "转账手续费",
-                                            note = "转账 #$txId 手续费",
-                                            occurredAtEpochMs = selectedTimestampMs
-                                        )
-                                    )
-                                }
-                                txId to effectiveCurrency.formatMinor(origMinor)
-                            }.onSuccess { (txId, formatted) ->
+                                createdIds to effectiveCurrency.formatMinor(origMinor)
+                            }.onSuccess { (createdIds, formatted) ->
                                 isSaving = false
-                                onBooked(txId, formatted)
+                                onBooked(createdIds, formatted)
                                 onDismiss()
                             }.onFailure { err ->
                                 isSaving = false

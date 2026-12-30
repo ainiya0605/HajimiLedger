@@ -3,6 +3,7 @@ package com.hajimiledger.app.security
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
@@ -37,11 +38,17 @@ object AppLockManager {
 
     fun isBiometricHardwarePresent(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-        val pm = context.packageManager
-        return pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT) ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                (pm.hasSystemFeature(PackageManager.FEATURE_FACE) ||
-                    pm.hasSystemFeature(PackageManager.FEATURE_IRIS)))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val manager = context.getSystemService(BiometricManager::class.java) ?: return false
+            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.canAuthenticate()
+            }
+            return status == BiometricManager.BIOMETRIC_SUCCESS
+        }
+        return context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
     }
 
     fun promptBiometric(
@@ -55,16 +62,16 @@ object AppLockManager {
             onError("当前系统版本不支持生物识别，请输入数字密码")
             return
         }
-        val cancellationSignal = CancellationSignal()
-        val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setNegativeButton("改用密码", activity.mainExecutor) { _, _ ->
-                onError("已切换为密码解锁")
-            }
-            .build()
-
         runCatching {
+            val cancellationSignal = CancellationSignal()
+            val prompt = BiometricPrompt.Builder(activity)
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setNegativeButton("改用密码", activity.mainExecutor) { _, _ ->
+                    onError("已切换为密码解锁")
+                }
+                .build()
+
             prompt.authenticate(
                 cancellationSignal,
                 activity.mainExecutor,
@@ -83,7 +90,7 @@ object AppLockManager {
                 }
             )
         }.onFailure { err ->
-            onError(err.message ?: "无法调起生物识别")
+            onError(err.message ?: "无法调起生物识别，请改用密码")
         }
     }
 

@@ -307,7 +307,7 @@ class MainActivity : ComponentActivity() {
                                     repository = container.repository,
                                     initialType = initType,
                                     onDismiss = { manualEntryInitialType = null },
-                                    onBooked = { txId, formattedAmount ->
+                                    onBooked = { txIds, formattedAmount ->
                                         selectedMonth = YearMonth.now()
                                         scope.launch {
                                             val result = snackbarHostState.showSnackbar(
@@ -317,7 +317,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                             if (result == SnackbarResult.ActionPerformed) {
                                                 runCatching {
-                                                    container.repository.softDeleteTransaction(txId)
+                                                    container.repository.softDeleteTransactions(txIds)
                                                 }.onSuccess {
                                                     snackbarHostState.showSnackbar(
                                                         message = "已撤销刚才的记账",
