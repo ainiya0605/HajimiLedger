@@ -41,6 +41,7 @@ class AppPreferencesStore(
             themeStyle = themeStyle,
             useDynamicColor = prefs[KEY_USE_DYNAMIC_COLOR] ?: false,
             bankDiscoveryTipDismissed = prefs[KEY_BANK_DISCOVERY_TIP_DISMISSED] ?: false,
+            screenshotTipDismissed = prefs[KEY_SCREENSHOT_TIP_DISMISSED] ?: false,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
             appLockTimeoutMinutes = lockTimeout,
             allowScreenshot = prefs[KEY_ALLOW_SCREENSHOT] ?: false
@@ -75,6 +76,10 @@ class AppPreferencesStore(
         dataStore.edit { it[KEY_BANK_DISCOVERY_TIP_DISMISSED] = dismissed }
     }
 
+    suspend fun setScreenshotTipDismissed(dismissed: Boolean) {
+        dataStore.edit { it[KEY_SCREENSHOT_TIP_DISMISSED] = dismissed }
+    }
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_APP_LOCK_ENABLED] = enabled }
     }
@@ -94,6 +99,7 @@ class AppPreferencesStore(
         private val KEY_THEME_STYLE = stringPreferencesKey("theme_style")
         private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         private val KEY_BANK_DISCOVERY_TIP_DISMISSED = booleanPreferencesKey("bank_discovery_tip_dismissed")
+        private val KEY_SCREENSHOT_TIP_DISMISSED = booleanPreferencesKey("screenshot_tip_dismissed")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_APP_LOCK_TIMEOUT_MINUTES = intPreferencesKey("app_lock_timeout_minutes")
         private val KEY_ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")

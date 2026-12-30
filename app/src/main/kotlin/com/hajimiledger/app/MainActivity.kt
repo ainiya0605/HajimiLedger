@@ -281,6 +281,14 @@ class MainActivity : ComponentActivity() {
                                         selectedTab = 3
                                         settingsSubPage = SettingsSubPage.PERMISSIONS
                                     },
+                                    onOpenPrivacySettings = {
+                                        selectedTab = 3
+                                        settingsSubPage = SettingsSubPage.OVERVIEW
+                                    },
+                                    showScreenshotHint = !prefs.allowScreenshot && !prefs.screenshotTipDismissed,
+                                    onDismissScreenshotHint = {
+                                        scope.launch { container.preferencesStore.setScreenshotTipDismissed(true) }
+                                    },
                                     onShowMessage = showToast,
                                     modifier = Modifier.padding(innerPadding)
                                 )

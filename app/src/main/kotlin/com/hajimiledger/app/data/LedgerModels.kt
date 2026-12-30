@@ -36,6 +36,7 @@ data class AppPreferences(
     val themeStyle: AppThemeStyle = AppThemeStyle.WARM_CREAM,
     val useDynamicColor: Boolean = false,
     val bankDiscoveryTipDismissed: Boolean = false,
+    val screenshotTipDismissed: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMinutes: Int = 0,
     val allowScreenshot: Boolean = false

@@ -90,6 +90,9 @@ fun LedgerHomeScreen(
     onEditTransaction: (Long) -> Unit,
     onOpenManualEntry: () -> Unit,
     onOpenPermissions: () -> Unit,
+    onOpenPrivacySettings: () -> Unit,
+    showScreenshotHint: Boolean,
+    onDismissScreenshotHint: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -545,6 +548,48 @@ fun LedgerHomeScreen(
             }
         }
 
+        // One-time discoverable hint for default-off screenshot protection
+        if (showScreenshotHint) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "已默认开启防截屏保护；如需截图，可前往「设置 → 隐私与解锁 → 允许截图」随时开启。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    onDismissScreenshotHint()
+                                    onOpenPrivacySettings()
+                                },
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text("去设置")
+                            }
+                            TextButton(
+                                onClick = onDismissScreenshotHint,
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text("知道了")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Bottom clearance so Extended FAB never covers the last item
         item {
             Spacer(modifier = Modifier.height(96.dp))
@@ -564,7 +609,7 @@ fun LedgerHomeScreen(
             title = { Text("纯本地离线 · 零网络权限") },
             text = {
                 Text(
-                    text = "基米记米没有申请任何网络访问权限（不含 INTERNET），也没有短信读取或相册常驻权限。所有账本、设置与备份都只保存在你的手机本地，绝不会离开设备。",
+                    text = "基米记米没有申请任何网络访问权限（不含 INTERNET），也没有短信读取或相册常驻权限。所有账本、设置与备份都只保存在你的手机本地，绝不会离开设备。\n\n默认开启防截屏保护，如需截图可前往「设置 → 隐私与解锁 → 允许截图」随时开启。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
