@@ -495,7 +495,7 @@ private fun SettingsOverviewContent(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 Text(
-                    text = "图标插画：@hhxk233（已获授权）",
+                    text = "作者：不安分的小黑山羊 · 图标插画：@hhxk233（已获授权）",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center

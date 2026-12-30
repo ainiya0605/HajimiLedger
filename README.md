@@ -2,7 +2,7 @@
 
 纯本地离线运行的 Android 自动记账 App。付款后自动识别入账，数据 100% 留存本机，不申请任何网络权限。
 
-- **当前版本**：`v0.1.0`（`versionCode = 1`）
+- **当前版本**：`v0.1.1`（`versionCode = 2`）
 - **支持系统**：Android 8.0 – Android 15（`minSdk 26` / `targetSdk 35`）
 
 ## 核心特性

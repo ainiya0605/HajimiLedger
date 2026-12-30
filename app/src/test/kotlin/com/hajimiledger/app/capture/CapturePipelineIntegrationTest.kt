@@ -571,6 +571,23 @@ class CapturePipelineIntegrationTest {
         val res4 = orchestrator.process(eurMissing) as CaptureProcessResult.Committed
         assertTrue(res4.commitResult is AutoCommitResult.PendingUserInput)
         assertEquals("Missing-rate PendingUserInput MUST NOT auto-create an orphan card account", 4, repository.getActiveAccountBalances().size)
+
+        // 5. User-edited transaction MUST block auto-discovery card creation & account overwrite on later bank alert
+        val editedTxId = booked.transactionId
+        repository.keepReviewTransactionSeparate(editedTxId) // marks isUserEdited = true
+        val editedAccountBefore = repository.getTransactionById(editedTxId)!!.accountId
+        val lateBankNewCard = RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = SupportedPackages.WECHAT,
+            title = "招商银行",
+            text = "交易提醒：您尾号9988储蓄卡消费支出68.00元，商户：财付通",
+            occurredAtEpochMs = fakeNowMs + 6_000L,
+            sourceInstanceKey = "notif:cmb_late_edited@1"
+        )
+        val res5 = orchestrator.process(lateBankNewCard) as CaptureProcessResult.Committed
+        assertTrue(res5.commitResult is AutoCommitResult.IgnoredDuplicate)
+        assertEquals("User-edited L3 target MUST NOT auto-create a card account", 4, repository.getActiveAccountBalances().size)
+        assertEquals(editedAccountBefore, repository.getTransactionById(editedTxId)!!.accountId)
     }
 
     private class RecordingNotifier : BookingNotifier {

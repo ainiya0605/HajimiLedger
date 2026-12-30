@@ -1655,6 +1655,7 @@ class LedgerRepository(
             )
         val discoveredCardForMerge = request.discoveredBankCard
         if (!request.markUserEdited &&
+            !target.isUserEdited &&
             discoveredCardForMerge != null &&
             AccountMatchConfidence.CARD_TAIL.rank > existingAccountConfidence.rank &&
             !hasExistingAccountForTailLocked(discoveredCardForMerge.cardLast4)
