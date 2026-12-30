@@ -289,11 +289,12 @@ interface TransactionDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN bookedAmountMinor ELSE 0 END), 0) AS totalExpenseMinor,
-            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN bookedAmountMinor ELSE 0 END), 0) AS totalIncomeMinor,
-            COALESCE(SUM(CASE WHEN type = 'REFUND' THEN bookedAmountMinor ELSE 0 END), 0) AS totalRefundMinor
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN originalAmountMinor ELSE 0 END), 0) AS totalExpenseMinor,
+            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN originalAmountMinor ELSE 0 END), 0) AS totalIncomeMinor,
+            COALESCE(SUM(CASE WHEN type = 'REFUND' THEN originalAmountMinor ELSE 0 END), 0) AS totalRefundMinor
         FROM transactions
         WHERE isDeleted = 0
+          AND originalCurrency = 'CNY'
           AND occurredAtEpochMs >= :startInclusiveMs
           AND occurredAtEpochMs < :endExclusiveMs
         """
@@ -303,11 +304,12 @@ interface TransactionDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN bookedAmountMinor ELSE 0 END), 0) AS totalExpenseMinor,
-            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN bookedAmountMinor ELSE 0 END), 0) AS totalIncomeMinor,
-            COALESCE(SUM(CASE WHEN type = 'REFUND' THEN bookedAmountMinor ELSE 0 END), 0) AS totalRefundMinor
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN originalAmountMinor ELSE 0 END), 0) AS totalExpenseMinor,
+            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN originalAmountMinor ELSE 0 END), 0) AS totalIncomeMinor,
+            COALESCE(SUM(CASE WHEN type = 'REFUND' THEN originalAmountMinor ELSE 0 END), 0) AS totalRefundMinor
         FROM transactions
         WHERE isDeleted = 0
+          AND originalCurrency = 'CNY'
           AND occurredAtEpochMs >= :startInclusiveMs
           AND occurredAtEpochMs < :endExclusiveMs
         """

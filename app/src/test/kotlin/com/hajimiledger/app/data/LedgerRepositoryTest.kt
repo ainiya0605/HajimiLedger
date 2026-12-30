@@ -383,13 +383,13 @@ class LedgerRepositoryTest {
             )
         ) as AutoCommitResult.Booked
 
-        // Step 1: Initial USD $20.00 capture on HKD card (NO_CONVERSION -> booked 0, HKD delta 0, CONFIRMED)
-        assertEquals(ReviewState.CONFIRMED, booked.reviewState)
+        // Step 1: Initial USD $20.00 capture on HKD card (NO_CONVERSION -> booked 0, HKD delta 0, NEEDS_REVIEW)
+        assertEquals(ReviewState.NEEDS_REVIEW, booked.reviewState)
         val tx1 = repository.getTransactionById(booked.transactionId)!!
         assertEquals(0L, tx1.bookedAmountMinor)
         assertEquals(0L, tx1.accountDeltaMinor)
         assertEquals(RateSource.NO_CONVERSION.name, tx1.rateSource)
-        assertNull(tx1.reviewReason)
+        assertEquals(ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name, tx1.reviewReason)
         assertEquals(0L, repository.getAccountWithBalance(hkdCardId)!!.currentBalanceMinor)
 
         // Step 2: Bank event arrives with ONLY CNY confirmed amount (¥145.60)
@@ -418,9 +418,9 @@ class LedgerRepositoryTest {
         val tx2 = repository.getTransactionById(booked.transactionId)!!
         assertEquals(14_560L, tx2.bookedAmountMinor)
         assertEquals(RateSource.BANK_CONFIRMED.name, tx2.rateSource)
-        // HKD account delta must NOT be overwritten by CNY amount
+        // HKD account delta must NOT be overwritten by CNY amount, review remains pending
         assertEquals(0L, tx2.accountDeltaMinor)
-        assertEquals(ReviewState.CONFIRMED.name, tx2.reviewState)
+        assertEquals(ReviewState.NEEDS_REVIEW.name, tx2.reviewState)
 
         // Step 3: Subsequent bank statement event brings actual HKD account charge HK$156.20 (15620)
         // Even though rateSource is already BANK_CONFIRMED, decoupled Path 2 MUST still update HKD delta!

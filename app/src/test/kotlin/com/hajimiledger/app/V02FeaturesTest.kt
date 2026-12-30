@@ -221,6 +221,34 @@ class V02FeaturesTest {
     }
 
     @Test
+    fun `JSON export and restore round-trips NO_CONVERSION foreign transactions cleanly`() = runTest {
+        repository.ensureSeeded()
+        val wechat = repository.getActiveAccountBalances().first { it.name == "微信零钱" }
+        val aiCatId = database.categoryDao().findByKindAndName(CategoryKind.EXPENSE.name, "AI与订阅")!!.id
+
+        val usdTxId = repository.recordManualTransaction(
+            ManualTransactionRequest(
+                type = TransactionType.EXPENSE,
+                originalAmountMinor = 2_000L,
+                originalCurrency = CurrencySpec.USD,
+                accountId = wechat.id,
+                categoryId = aiCatId,
+                merchantRaw = "OpenAI",
+                merchantNormalized = "OpenAI",
+                occurredAtEpochMs = fakeNow
+            )
+        )
+        val snapshot = repository.exportAllActiveDataAsJson()
+        val restoredCount = repository.restoreFromJsonSnapshot(snapshot)
+        assertEquals(1, restoredCount)
+
+        val restoredTx = repository.getTransactionById(usdTxId)!!
+        assertEquals(com.hajimiledger.core.model.RateSource.NO_CONVERSION.name, restoredTx.rateSource)
+        assertEquals(0L, restoredTx.bookedAmountMinor)
+        assertEquals(2_000L, restoredTx.originalAmountMinor)
+    }
+
+    @Test
     fun `recordManualTransactionWithOptionalFee creates and undoes transfer and fee atomically`() = runTest {
         repository.ensureSeeded()
         val accounts = repository.getActiveAccountBalances()

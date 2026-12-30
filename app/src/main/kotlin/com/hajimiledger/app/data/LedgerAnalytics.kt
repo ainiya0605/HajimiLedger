@@ -68,12 +68,35 @@ object LedgerAnalytics {
             }
     }
 
+    /**
+     * Overflow-safe signed currency formatter (handles Long.MIN_VALUE without negation overflow).
+     */
+    fun formatSignedMinor(
+        currency: CurrencySpec,
+        minor: Long,
+        showPlusForPositive: Boolean = false
+    ): String {
+        val sign = when {
+            minor < 0L -> "-"
+            minor > 0L && showPlusForPositive -> "+"
+            else -> ""
+        }
+        val absBig = java.math.BigInteger.valueOf(minor).abs()
+        val formattedDigits = if (currency.fractionDigits == 0) {
+            absBig.toString()
+        } else {
+            java.math.BigDecimal(absBig, currency.fractionDigits).toPlainString()
+        }
+        return "$sign${currency.symbol}$formattedDigits"
+    }
+
     fun computeDayNetExpenseMinor(dayTransactions: List<TransactionEntity>): Long {
         var total = 0L
         for (tx in dayTransactions) {
+            if (tx.originalCurrency != CurrencySpec.CNY.code) continue
             when (tx.type) {
-                TransactionType.EXPENSE.name -> total = Math.addExact(total, tx.bookedAmountMinor)
-                TransactionType.REFUND.name -> total = Math.subtractExact(total, tx.bookedAmountMinor)
+                TransactionType.EXPENSE.name -> total = Math.addExact(total, tx.originalAmountMinor)
+                TransactionType.REFUND.name -> total = Math.subtractExact(total, tx.originalAmountMinor)
             }
         }
         return total
@@ -85,15 +108,17 @@ object LedgerAnalytics {
         forIncome: Boolean
     ): List<CategoryBreakdownItem> {
         val targetType = if (forIncome) TransactionType.INCOME.name else TransactionType.EXPENSE.name
-        val filtered = transactions.filter { it.type == targetType }
+        val filtered = transactions.filter {
+            it.type == targetType && it.originalCurrency == CurrencySpec.CNY.code
+        }
         if (filtered.isEmpty()) return emptyList()
 
         val grouped = filtered.groupBy { it.categoryId }
-        val grandTotal = filtered.fold(0L) { acc, tx -> Math.addExact(acc, tx.bookedAmountMinor) }
+        val grandTotal = filtered.fold(0L) { acc, tx -> Math.addExact(acc, tx.originalAmountMinor) }
         if (grandTotal <= 0L) return emptyList()
 
         return grouped.entries.map { (catId, list) ->
-            val sum = list.fold(0L) { acc, tx -> Math.addExact(acc, tx.bookedAmountMinor) }
+            val sum = list.fold(0L) { acc, tx -> Math.addExact(acc, tx.originalAmountMinor) }
             val pct = BigDecimal.valueOf(sum)
                 .multiply(BigDecimal.valueOf(100L))
                 .divide(BigDecimal.valueOf(grandTotal), 0, RoundingMode.HALF_UP)
@@ -117,11 +142,12 @@ object LedgerAnalytics {
         val daysInMonth = yearMonth.lengthOfMonth()
         val totals = LongArray(daysInMonth + 1)
         for (tx in transactions) {
+            if (tx.originalCurrency != CurrencySpec.CNY.code) continue
             val day = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).dayOfMonth
             if (day in 1..daysInMonth) {
                 when (tx.type) {
-                    TransactionType.EXPENSE.name -> totals[day] = Math.addExact(totals[day], tx.bookedAmountMinor)
-                    TransactionType.REFUND.name -> totals[day] = Math.subtractExact(totals[day], tx.bookedAmountMinor)
+                    TransactionType.EXPENSE.name -> totals[day] = Math.addExact(totals[day], tx.originalAmountMinor)
+                    TransactionType.REFUND.name -> totals[day] = Math.subtractExact(totals[day], tx.originalAmountMinor)
                 }
             }
         }

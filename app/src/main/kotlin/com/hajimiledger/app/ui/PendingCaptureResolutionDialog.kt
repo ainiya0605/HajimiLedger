@@ -183,40 +183,6 @@ fun PendingCaptureResolutionDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (selectedCurrency != CurrencySpec.CNY) {
-                        OutlinedTextField(
-                            value = confirmedCnyInput,
-                            onValueChange = { confirmedCnyInput = it },
-                            label = { Text("银行实付人民币（元，优先使用，可留空改填汇率）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = rateInput,
-                            onValueChange = { rateInput = it },
-                            label = { Text("或填写汇率：1 ${selectedCurrency.code} = ? CNY") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        previewCnyMinor?.let { est ->
-                            Text(
-                                text = "按此汇率精确折合：${CurrencySpec.CNY.formatMinor(est)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = saveRateLocally,
-                                onCheckedChange = { saveRateLocally = it }
-                            )
-                            Text(
-                                text = "同时保存该汇率到本地参考汇率表",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-
                     OutlinedTextField(
                         value = merchantInput,
                         onValueChange = { merchantInput = it },
@@ -288,43 +254,6 @@ fun PendingCaptureResolutionDialog(
                         errorMessage = "请输入有效的正数原币金额"
                         return@Button
                     }
-                    val confirmedBaseMinor = if (selectedCurrency != CurrencySpec.CNY && confirmedCnyInput.isNotBlank()) {
-                        parseAmountInputToMinor(confirmedCnyInput, CurrencySpec.CNY)
-                    } else {
-                        null
-                    }
-                    if (selectedCurrency != CurrencySpec.CNY && confirmedCnyInput.isNotBlank() && confirmedBaseMinor == null) {
-                        errorMessage = "请输入有效的人民币金额（如 145.60）"
-                        return@Button
-                    }
-                    val rateMicros = if (selectedCurrency != CurrencySpec.CNY && rateInput.isNotBlank()) {
-                        parseRateInputToMicros(rateInput)
-                    } else {
-                        null
-                    }
-                    if (selectedCurrency != CurrencySpec.CNY && rateInput.isNotBlank() && rateMicros == null) {
-                        errorMessage = "请输入有效的正数汇率（如 7.28）"
-                        return@Button
-                    }
-                    val effectiveBaseMinor = when {
-                        selectedCurrency == CurrencySpec.CNY -> null
-                        confirmedBaseMinor != null -> confirmedBaseMinor
-                        rateMicros != null -> runCatching {
-                            CurrencyConverter.convertToBaseMinor(origMinor, selectedCurrency, rateMicros)
-                        }.getOrNull()
-                        else -> null
-                    }
-                    if (selectedCurrency != CurrencySpec.CNY && effectiveBaseMinor == null) {
-                        errorMessage = "外币账单请填写银行实付人民币金额或参考汇率"
-                        return@Button
-                    }
-
-                    val rateToSave = if (selectedCurrency != CurrencySpec.CNY && saveRateLocally && rateMicros != null) {
-                        rateMicros
-                    } else {
-                        null
-                    }
-
                     isSaving = true
                     errorMessage = null
                     scope.launch {
@@ -338,13 +267,13 @@ fun PendingCaptureResolutionDialog(
                                     originalCurrency = selectedCurrency,
                                     accountId = selectedAccountId!!,
                                     categoryId = selectedCategoryId,
-                                    userConfirmedBaseMinor = effectiveBaseMinor,
+                                    userConfirmedBaseMinor = null,
                                     merchantRaw = merchant,
                                     merchantNormalized = merchant,
                                     note = noteInput.trim(),
                                     occurredAtEpochMs = log.capturedAtEpochMs
                                 ),
-                                saveRateToCnyMicros = rateToSave
+                                saveRateToCnyMicros = null
                             )
                             notificationManager.cancelNotification(
                                 BookingNotificationManager.PENDING_INPUT_NOTIF_ID

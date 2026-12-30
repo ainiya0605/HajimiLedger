@@ -110,19 +110,21 @@ class Phase5AnalyticsAndThemeTest {
             tx(id = 5L, type = TransactionType.TRANSFER, origMinor = 50_000L, origCurr = "CNY", bookedMinor = 50_000L, catId = null, ts = day12)
         )
 
+        // Category breakdown & daily trend are strictly CNY only (never mix foreign booked estimates)
         val expBreakdown = LedgerAnalytics.computeCategoryBreakdown(txs, categories, forIncome = false)
-        assertEquals(2, expBreakdown.size)
-        assertEquals("AI与订阅", expBreakdown[0].categoryName)
-        assertEquals(60, expBreakdown[0].sharePercent) // 15000 / 25000 = 60%
-        assertEquals("餐饮", expBreakdown[1].categoryName)
-        assertEquals(40, expBreakdown[1].sharePercent)
+        assertEquals(1, expBreakdown.size)
+        assertEquals("餐饮", expBreakdown[0].categoryName)
+        assertEquals(100, expBreakdown[0].sharePercent)
 
         val daily = LedgerAnalytics.computeDailyExpenseTrend(ym, txs, ZoneOffset.UTC)
         assertEquals(31, daily.size)
-        // Day 10: 10000 + 15000 - 3750 = 21250
-        assertEquals(21_250L, daily[9].netExpenseMinor)
+        // Day 10: CNY expense 10000 only (USD excluded from CNY trend)
+        assertEquals(10_000L, daily[9].netExpenseMinor)
         // Day 12: income & transfer excluded -> 0
         assertEquals(0L, daily[11].netExpenseMinor)
+
+        // Overflow-safe signed currency formatting check (Long.MIN_VALUE must never overflow)
+        assertEquals("-¥92233720368547758.08", LedgerAnalytics.formatSignedMinor(CurrencySpec.CNY, Long.MIN_VALUE))
 
         val foreign = LedgerAnalytics.computeForeignCurrencySummary(txs)
         assertEquals(1, foreign.size)

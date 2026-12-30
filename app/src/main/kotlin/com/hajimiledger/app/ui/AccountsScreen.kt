@@ -167,10 +167,7 @@ fun AccountsScreen(
                     }
                     if (netWorth.foreignAccountBalances.isNotEmpty()) {
                         val foreignText = netWorth.foreignAccountBalances.joinToString(" · ") { (curr, bal) ->
-                            when {
-                                bal < 0L -> "-${curr.formatMinor(-bal)}"
-                                else -> curr.formatMinor(bal)
-                            }
+                            LedgerAnalytics.formatSignedMinor(curr, bal, showPlusForPositive = false)
                         }
                         Text(
                             text = "另有外币账户：$foreignText",

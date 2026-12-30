@@ -1971,8 +1971,10 @@ class LedgerRepository(
                             newReviewReason = null
                         }
                     } else {
-                        // Do not guess cross-currency account delta without explicit amount
+                        // Do not guess cross-currency account delta without explicit amount; flag NEEDS_REVIEW
                         newAccountDelta = 0L
+                        newReviewState = ReviewState.NEEDS_REVIEW.name
+                        newReviewReason = ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name
                     }
                 }
             }
@@ -2078,7 +2080,8 @@ class LedgerRepository(
             ?: throw EntityNotFoundException("Account not found: ${target.accountId}")
         val targetAccountCurrency = CurrencySpec.of(targetAccount.currencyCode)
 
-        if (target.rateSource == RateSource.ESTIMATED_LOCAL_RATE.name &&
+        if ((target.rateSource == RateSource.ESTIMATED_LOCAL_RATE.name ||
+                target.rateSource == RateSource.NO_CONVERSION.name) &&
             source.rateSource == RateSource.BANK_CONFIRMED.name &&
             source.originalCurrency == target.originalCurrency &&
             source.originalAmountMinor == target.originalAmountMinor
@@ -2208,8 +2211,9 @@ class LedgerRepository(
                 if (explicitAccountDeltaMinor != null) {
                     Triple(explicitAccountDeltaMinor, ReviewState.CONFIRMED, null)
                 } else {
-                    // No exchange-rate guessing for cross-currency accounts
-                    Triple(0L, ReviewState.CONFIRMED, null)
+                    // Third-currency account without explicit account-currency delta:
+                    // keep delta at 0L and mark NEEDS_REVIEW so it is never silently treated as settled.
+                    Triple(0L, ReviewState.NEEDS_REVIEW, ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED)
                 }
             }
         }

@@ -286,11 +286,7 @@ fun LedgerHomeScreen(
                     }
                     if (foreignBalances.isNotEmpty()) {
                         val foreignText = foreignBalances.joinToString(" · ") { (curr, net) ->
-                            when {
-                                net < 0L -> "-${curr.formatMinor(-net)}"
-                                net > 0L -> "+${curr.formatMinor(net)}"
-                                else -> curr.formatMinor(0L)
-                            }
+                            LedgerAnalytics.formatSignedMinor(curr, net, showPlusForPositive = true)
                         }
                         Text(
                             text = "另有外币：$foreignText",
@@ -549,13 +545,7 @@ fun LedgerHomeScreen(
                     if (dayExpense > 0L) add("支 ${CurrencySpec.CNY.formatMinor(dayExpense)}")
                     if (dayRefund > 0L) add("退 ${CurrencySpec.CNY.formatMinor(dayRefund)}")
                     for ((curr, net) in dayForeignBalances) {
-                        add(
-                            when {
-                                net < 0L -> "-${curr.formatMinor(-net)}"
-                                net > 0L -> "+${curr.formatMinor(net)}"
-                                else -> curr.formatMinor(0L)
-                            }
-                        )
+                        add(LedgerAnalytics.formatSignedMinor(curr, net, showPlusForPositive = true))
                     }
                 }.joinToString(" · ")
                 item(key = "day_header_$date") {
