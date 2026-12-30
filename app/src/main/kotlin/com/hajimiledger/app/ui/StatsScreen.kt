@@ -169,39 +169,40 @@ fun StatsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val balanceMinor = summary.totalIncomeMinor - summary.netExpenseMinor
                         Column {
-                            Text("净支出", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("结余", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                CurrencySpec.CNY.formatMinor(summary.netExpenseMinor),
+                                if (balanceMinor < 0L) "-${CurrencySpec.CNY.formatMinor(-balanceMinor)}" else CurrencySpec.CNY.formatMinor(balanceMinor),
                                 style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.Bold,
                                 color = when {
-                                    summary.netExpenseMinor == 0L -> hajimiColors.neutralAmountText
-                                    summary.netExpenseMinor < 0L -> hajimiColors.incomeText
+                                    balanceMinor == 0L -> hajimiColors.neutralAmountText
+                                    balanceMinor > 0L -> hajimiColors.incomeText
                                     else -> hajimiColors.expenseText
                                 }
                             )
                         }
                         Column {
-                            Text("总收入", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("支出", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                CurrencySpec.CNY.formatMinor(summary.totalIncomeMinor),
+                                CurrencySpec.CNY.formatMinor(summary.totalExpenseMinor),
                                 style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.Bold,
-                                color = if (summary.totalIncomeMinor == 0L) {
+                                color = if (summary.totalExpenseMinor == 0L) {
                                     hajimiColors.neutralAmountText
                                 } else {
-                                    hajimiColors.incomeText
+                                    hajimiColors.expenseText
                                 }
                             )
                         }
                         Column {
-                            Text("退款抵扣", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("收入", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                CurrencySpec.CNY.formatMinor(summary.totalRefundMinor),
+                                CurrencySpec.CNY.formatMinor(summary.totalIncomeMinor),
                                 style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (summary.totalRefundMinor == 0L) {
+                                color = if (summary.totalIncomeMinor == 0L) {
                                     hajimiColors.neutralAmountText
                                 } else {
                                     hajimiColors.incomeText
@@ -379,7 +380,7 @@ fun StatsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("本月每日净支出趋势", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("本月每日支出趋势", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         if (maxDay != null && maxDay.netExpenseMinor > 0L) {
                             Text(
                                 text = "峰值 ${maxDay.dayOfMonth}日 ${CurrencySpec.CNY.formatMinor(maxDay.netExpenseMinor)}",

@@ -7,7 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -539,12 +541,17 @@ private fun SettingsOverviewContent(
 
                     if (prefs.appLockEnabled && deviceLockAvailable) {
                         Text("自动锁定时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             listOf(0 to "每次打开", 1 to "1 分钟", 5 to "5 分钟", 15 to "15 分钟").forEach { (mins, label) ->
                                 FilterChip(
                                     selected = prefs.appLockTimeoutMinutes == mins,
                                     onClick = { scope.launch { preferencesStore.setAppLockTimeoutMinutes(mins) } },
-                                    label = { Text(label) }
+                                    label = { Text(label, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -608,9 +615,9 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.5"
+                    val vName = pkgInfo.versionName ?: "0.2.6"
                     "基米记米 v$vName"
-                }.getOrDefault("基米记米 v0.2.5")
+                }.getOrDefault("基米记米 v0.2.6")
             }
             Column(
                 modifier = Modifier

@@ -226,12 +226,17 @@ fun LedgerHomeScreen(
             }
         }
 
-        // Monthly Summary Hero Card
+        // Monthly Summary Hero Card (intuitive Balance = Income - (Expense - Refund))
         item {
+            val balanceMinor = summary.totalIncomeMinor - summary.netExpenseMinor
             val heroColor = when {
-                summary.netExpenseMinor == 0L -> hajimiColors.neutralAmountText
-                summary.netExpenseMinor < 0L -> hajimiColors.incomeText
+                balanceMinor == 0L -> hajimiColors.neutralAmountText
+                balanceMinor > 0L -> hajimiColors.incomeText
                 else -> hajimiColors.expenseText
+            }
+            val heroText = when {
+                balanceMinor < 0L -> "-${CurrencySpec.CNY.formatMinor(-balanceMinor)}"
+                else -> CurrencySpec.CNY.formatMinor(balanceMinor)
             }
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
@@ -248,7 +253,7 @@ fun LedgerHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "本月净支出",
+                                text = "本月结余",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -258,7 +263,7 @@ fun LedgerHomeScreen(
                             ) {
                                 Icon(
                                     imageVector = HajimiIcons.Info,
-                                    contentDescription = "什么是净支出",
+                                    contentDescription = "本月结余说明",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -271,7 +276,7 @@ fun LedgerHomeScreen(
                         )
                     }
                     Text(
-                        text = CurrencySpec.CNY.formatMinor(summary.netExpenseMinor),
+                        text = heroText,
                         style = MaterialTheme.typography.headlineMedium.tabularNums(),
                         fontWeight = FontWeight.Bold,
                         color = heroColor
@@ -282,16 +287,16 @@ fun LedgerHomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         SummaryStatColumn(
-                            label = "总支出",
+                            label = "支出",
                             value = CurrencySpec.CNY.formatMinor(summary.totalExpenseMinor),
                             valueColor = if (summary.totalExpenseMinor == 0L) {
                                 hajimiColors.neutralAmountText
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                hajimiColors.expenseText
                             }
                         )
                         SummaryStatColumn(
-                            label = "本月收入",
+                            label = "收入",
                             value = CurrencySpec.CNY.formatMinor(summary.totalIncomeMinor),
                             valueColor = if (summary.totalIncomeMinor == 0L) {
                                 hajimiColors.neutralAmountText
@@ -300,7 +305,7 @@ fun LedgerHomeScreen(
                             }
                         )
                         SummaryStatColumn(
-                            label = "已抵扣退款",
+                            label = "退款",
                             value = CurrencySpec.CNY.formatMinor(summary.totalRefundMinor),
                             valueColor = if (summary.totalRefundMinor == 0L) {
                                 hajimiColors.neutralAmountText
@@ -515,7 +520,17 @@ fun LedgerHomeScreen(
             }
         } else {
             for ((date, dayList) in groupedByDay) {
-                val dayNetExpense = LedgerAnalytics.computeDayNetExpenseMinor(dayList)
+                val dayExpense = dayList.filter { it.type == TransactionType.EXPENSE.name }
+                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
+                val dayRefund = dayList.filter { it.type == TransactionType.REFUND.name }
+                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
+                val dayIncome = dayList.filter { it.type == TransactionType.INCOME.name }
+                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
+                val daySummaryText = buildList {
+                    if (dayIncome > 0L) add("收 ${CurrencySpec.CNY.formatMinor(dayIncome)}")
+                    if (dayExpense > 0L) add("支 ${CurrencySpec.CNY.formatMinor(dayExpense)}")
+                    if (dayRefund > 0L) add("退 ${CurrencySpec.CNY.formatMinor(dayRefund)}")
+                }.joinToString(" · ")
                 item(key = "day_header_$date") {
                     Row(
                         modifier = Modifier
@@ -528,11 +543,13 @@ fun LedgerHomeScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "日净支出 ${CurrencySpec.CNY.formatMinor(dayNetExpense)}",
-                            style = MaterialTheme.typography.labelMedium.tabularNums(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (daySummaryText.isNotEmpty()) {
+                            Text(
+                                text = daySummaryText,
+                                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 items(dayList, key = { it.id }) { tx ->
@@ -622,10 +639,10 @@ fun LedgerHomeScreen(
     if (showNetExpenseInfo) {
         AlertDialog(
             onDismissRequest = { showNetExpenseInfo = false },
-            title = { Text("什么是本月净支出？") },
+            title = { Text("本月结余怎么算？") },
             text = {
                 Text(
-                    text = "本月净支出 = 总支出减去已抵扣退款。内部转账（例如给花呗或信用卡还款）不会重复计入支出或收入。",
+                    text = "本月结余 = 收入 − (支出 − 退款)。内部转账（例如给花呗或信用卡还款）不会重复计入支出或收入。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

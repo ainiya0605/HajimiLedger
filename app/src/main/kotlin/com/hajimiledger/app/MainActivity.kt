@@ -129,9 +129,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Independent screenshot flag (FLAG_SECURE blocks screenshots while active).
-            // When allowScreenshot == true && hideInRecents == true, foreground screenshots work
-            // freely and onPause()/onResume() swaps in a solid privacy cover for Recents.
+            // Independent screenshot & Recents protection:
+            // - FLAG_SECURE blocks screenshots (and OS also hides Recents when FLAG_SECURE is on).
+            // - On Android 13+ (API 33+), setRecentsScreenshotEnabled(false) hides Recents content
+            //   natively at WindowManager level WITHOUT blocking in-app screenshots!
             LaunchedEffect(prefs.allowScreenshot, prefs.hideInRecents) {
                 currentAllowScreenshot = prefs.allowScreenshot
                 currentHideInRecents = prefs.hideInRecents
@@ -139,6 +140,11 @@ class MainActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        setRecentsScreenshotEnabled(!prefs.hideInRecents)
+                    }
                 }
             }
 
@@ -453,7 +459,9 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         if (currentHideInRecents && !awaitingSystemUnlock) {
             showRecentsPrivacyCover = true
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
         super.onPause()
     }
