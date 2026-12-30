@@ -1,0 +1,338 @@
+package com.hajimiledger.app.capture
+
+import android.app.Notification
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.UserHandle
+import android.provider.Settings
+import android.service.notification.StatusBarNotification
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ApplicationProvider
+import com.hajimiledger.app.HajimiLedgerApp
+import com.hajimiledger.app.data.ManualTransactionRequest
+import com.hajimiledger.app.data.TransactionDisplayInfo
+import com.hajimiledger.app.interaction.BookingActionReceiver
+import com.hajimiledger.app.interaction.BookingNotificationManager
+import com.hajimiledger.core.model.CategoryKind
+import com.hajimiledger.core.model.CurrencySpec
+import com.hajimiledger.core.model.ReviewReason
+import com.hajimiledger.core.model.ReviewState
+import com.hajimiledger.core.model.TransactionType
+import com.hajimiledger.core.parser.SupportedPackages
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CaptureServicesAndPermissionsTest {
+
+    @Test
+    fun `AccessibilitySessionTracker keeps same key on unexited window and bumps key on window change or reset`() {
+        val tracker = AccessibilitySessionTracker()
+        val s1 = tracker.onWindowStateChanged(SupportedPackages.WECHAT, "WalletPaidUI")
+        assertEquals(s1, tracker.currentOrNewSessionKey(SupportedPackages.WECHAT))
+        assertEquals(s1, tracker.onWindowStateChanged(SupportedPackages.WECHAT, "WalletPaidUI"))
+
+        val s2 = tracker.onWindowStateChanged(SupportedPackages.WECHAT, "LauncherUI")
+        assertNotEquals(s1, s2)
+        val s3 = tracker.onWindowStateChanged(SupportedPackages.WECHAT, "WalletPaidUI")
+        assertNotEquals(s1, s3)
+        assertNotEquals(s2, s3)
+
+        tracker.reset()
+        val s4 = tracker.currentOrNewSessionKey(SupportedPackages.WECHAT)
+        assertNotEquals(s3, s4)
+
+        // Same package & same window class: redraw keeps key, non-payment screen ends session,
+        // and consecutive same-class payment with different content or windowId gets a new key!
+        val t2 = AccessibilitySessionTracker()
+        val receiptA = "支付成功\n瑞幸咖啡\n¥18.90"
+        val receiptB = "支付成功\n瑞幸咖啡\n¥25.00"
+        val k1 = t2.resolveCompletionSessionKey(SupportedPackages.WECHAT, "WalletPaidUI", windowId = 10, completionText = receiptA)
+        val k1Redraw = t2.resolveCompletionSessionKey(SupportedPackages.WECHAT, "WalletPaidUI", windowId = 10, completionText = receiptA)
+        assertEquals("Same completion page redraw must reuse session key", k1, k1Redraw)
+
+        // Back-to-back same package & same class payment WITHOUT leave event -> new key!
+        val k2 = t2.resolveCompletionSessionKey(SupportedPackages.WECHAT, "WalletPaidUI", windowId = 10, completionText = receiptB)
+        assertNotEquals("Consecutive same-class payment with different content must bump key", k1, k2)
+
+        // User returns to non-payment screen inside same Activity -> next identical receipt gets new key!
+        t2.onNonPaymentContent(SupportedPackages.WECHAT)
+        val k3 = t2.resolveCompletionSessionKey(SupportedPackages.WECHAT, "WalletPaidUI", windowId = 10, completionText = receiptB)
+        assertNotEquals("Returning after non-payment content must start a new session key", k2, k3)
+
+        // WindowId change under same package & class -> new key!
+        val baseTime = 1_767_100_000_000L
+        val k4 = t2.resolveCompletionSessionKey(
+            SupportedPackages.WECHAT,
+            "WalletPaidUI",
+            windowId = 11,
+            completionText = receiptB,
+            nowEpochMs = baseTime
+        )
+        assertNotEquals("WindowId change must start a new session key", k3, k4)
+
+        // Immediate redraw (+500ms) with identical text -> reuses same key!
+        val k4Redraw = t2.resolveCompletionSessionKey(
+            SupportedPackages.WECHAT,
+            "WalletPaidUI",
+            windowId = 11,
+            completionText = receiptB,
+            nowEpochMs = baseTime + 500L
+        )
+        assertEquals("Immediate redraw must reuse same session key", k4, k4Redraw)
+
+        // Identical text + same package/class/windowId + relaunched TYPE_WINDOW_STATE_CHANGED (+2s) -> new key!
+        t2.onWindowStateChanged(SupportedPackages.WECHAT, "WalletPaidUI", windowId = 11, nowEpochMs = baseTime + 2_500L)
+        val k5 = t2.resolveCompletionSessionKey(
+            SupportedPackages.WECHAT,
+            "WalletPaidUI",
+            windowId = 11,
+            completionText = receiptB,
+            nowEpochMs = baseTime + 2_500L
+        )
+        assertNotEquals("Same-class relaunch after completion must start a new session key", k4, k5)
+
+        // Identical text + same package/class/windowId + NO leave event + quiet gap >= 15s -> new key!
+        val k6 = t2.resolveCompletionSessionKey(
+            SupportedPackages.WECHAT,
+            "WalletPaidUI",
+            windowId = 11,
+            completionText = receiptB,
+            nowEpochMs = baseTime + 2_500L + AccessibilitySessionTracker.SAME_CONTENT_REENTRY_GAP_MS
+        )
+        assertNotEquals("Identical text after quiet gap without leave event must start a new session key", k5, k6)
+    }
+
+    @Test
+    fun `AccessibilityNodeTextExtractor skips password and invisible nodes and gates on payment completion`() {
+        val root = AccessibilityNodeInfo.obtain()
+        root.isVisibleToUser = true
+
+        val title = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "支付成功"
+        }
+        val merchant = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "瑞幸咖啡"
+        }
+        val amount = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "¥18.90"
+        }
+        val passwordField = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            isPassword = true
+            text = "SUPER_SECRET_PIN_123456"
+        }
+        val hiddenNode = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = false
+            text = "HIDDEN_INTERNAL_TEXT"
+        }
+
+        val shadowRoot = Shadows.shadowOf(root)
+        shadowRoot.addChild(title)
+        shadowRoot.addChild(merchant)
+        shadowRoot.addChild(amount)
+        shadowRoot.addChild(passwordField)
+        shadowRoot.addChild(hiddenNode)
+
+        val extracted = AccessibilityNodeTextExtractor.extractPaymentScreenText(root)
+        assertNotNull(extracted)
+        assertTrue(extracted!!.contains("支付成功"))
+        assertTrue(extracted.contains("瑞幸咖啡"))
+        assertTrue(extracted.contains("¥18.90"))
+        assertTrue("Password nodes MUST be skipped", !extracted.contains("SUPER_SECRET_PIN_123456"))
+        assertTrue("Invisible nodes MUST be skipped", !extracted.contains("HIDDEN_INTERNAL_TEXT"))
+
+        // Non-payment chat screen returns null (never logged or parsed)
+        val chatRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = true }
+        val chatMsg = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "今天中午吃什么？28元盖浇饭"
+        }
+        Shadows.shadowOf(chatRoot).addChild(chatMsg)
+        assertNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(chatRoot))
+    }
+
+    @Test
+    fun `NotificationListener extraction ignores self package, group summaries, and prefers EXTRA_BIG_TEXT`() {
+        val selfPkg = "com.hajimiledger"
+        val selfNotif = buildSbn(selfPkg, "已自动记账", "瑞幸咖啡 -¥28.50", null, 0, 1000L)
+        assertNull(LedgerNotificationListenerService.extractRawEvent(selfNotif, selfPkg))
+
+        val summaryNotif = buildSbn(
+            SupportedPackages.WECHAT,
+            "微信支付",
+            "2条通知",
+            null,
+            Notification.FLAG_GROUP_SUMMARY,
+            2000L
+        )
+        assertNull(LedgerNotificationListenerService.extractRawEvent(summaryNotif, selfPkg))
+
+        val valid = buildSbn(
+            pkg = SupportedPackages.WECHAT,
+            title = "微信支付",
+            shortText = "微信支付凭证...",
+            bigText = "微信支付凭证：已支付¥28.50，收款方：瑞幸咖啡",
+            flags = 0,
+            postTime = 1_767_100_005_000L
+        )
+        val raw = LedgerNotificationListenerService.extractRawEvent(valid, selfPkg)
+        assertNotNull(raw)
+        assertEquals("微信支付凭证：已支付¥28.50，收款方：瑞幸咖啡", raw!!.text)
+        assertTrue(raw.sourceInstanceKey!!.startsWith("notif:"))
+        assertTrue(raw.sourceInstanceKey!!.endsWith("@1767100005000"))
+    }
+
+    @Test
+    fun `BookingNotificationManager formats CNY, foreign USD, merged, and review titles cleanly`() {
+        assertEquals(
+            BookingNotificationManager.notificationIdFor(42L),
+            BookingNotificationManager.notificationIdFor(42L)
+        )
+
+        val usdTitle = BookingNotificationManager.formatNotificationTitle(
+            TransactionDisplayInfo(
+                transactionId = 1L,
+                type = TransactionType.EXPENSE,
+                originalAmountMinor = 2_000L,
+                originalCurrency = CurrencySpec.USD,
+                bookedAmountMinor = 14_560L,
+                merchantDisplay = "OpenAI ChatGPT",
+                categoryName = "AI与订阅",
+                accountName = "招行全币种卡",
+                reviewState = ReviewState.CONFIRMED,
+                reviewReason = null
+            ),
+            isMergedUpdate = false
+        )
+        assertEquals("已自动记账 · AI与订阅 -$20.00 (≈¥145.60)", usdTitle)
+
+        val reviewTitle = BookingNotificationManager.formatNotificationTitle(
+            TransactionDisplayInfo(
+                transactionId = 2L,
+                type = TransactionType.EXPENSE,
+                originalAmountMinor = 990L,
+                originalCurrency = CurrencySpec.CNY,
+                bookedAmountMinor = 990L,
+                merchantDisplay = "瑞幸咖啡",
+                categoryName = "餐饮",
+                accountName = "微信零钱",
+                reviewState = ReviewState.NEEDS_REVIEW,
+                reviewReason = ReviewReason.POSSIBLE_DUPLICATE
+            ),
+            isMergedUpdate = false
+        )
+        assertEquals("待核对（疑似重复） · 餐饮 -¥9.90", reviewTitle)
+    }
+
+    @Test
+    fun `BookingActionReceiver soft-deletes transaction on undo broadcast`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>() as HajimiLedgerApp
+        val repo = app.container.repository
+        repo.ensureSeeded()
+
+        val accountId = repo.getActiveAccountBalances().first().id
+        val catId = app.container.database.categoryDao()
+            .findByKindAndName(CategoryKind.EXPENSE.name, "餐饮")!!.id
+        val txId = repo.recordManualTransaction(
+            ManualTransactionRequest(
+                type = TransactionType.EXPENSE,
+                originalAmountMinor = 2_500L,
+                originalCurrency = CurrencySpec.CNY,
+                accountId = accountId,
+                categoryId = catId,
+                occurredAtEpochMs = 1_767_100_000_000L
+            )
+        )
+
+        val receiver = BookingActionReceiver()
+        val intent = Intent(BookingNotificationManager.ACTION_UNDO_BOOKING).apply {
+            putExtra(BookingNotificationManager.EXTRA_TRANSACTION_ID, txId)
+            putExtra(BookingNotificationManager.EXTRA_NOTIFICATION_ID, BookingNotificationManager.notificationIdFor(txId))
+        }
+        receiver.onReceive(app, intent)
+
+        // Wait briefly for receiver's IO coroutine to commit soft-delete
+        var deleted = false
+        repeat(20) {
+            if (repo.getTransactionById(txId)?.isDeleted == true) {
+                deleted = true
+                return@repeat
+            }
+            delay(50L)
+        }
+        assertTrue("Undo broadcast receiver must soft-delete transaction", deleted)
+    }
+
+    @Test
+    fun `PermissionHealthChecker builds expected ColorOS and Android settings intents`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, PermissionHealthChecker.appDetailsIntent(context).action)
+        assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, PermissionHealthChecker.notificationListenerSettingsIntent().action)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, PermissionHealthChecker.accessibilitySettingsIntent().action)
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, PermissionHealthChecker.overlaySettingsIntent(context).action)
+        assertEquals(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            PermissionHealthChecker.ignoreBatteryOptimizationIntent(context).action
+        )
+    }
+
+    @Test
+    fun `AndroidOemProfile detects all major Android manufacturers accurately`() {
+        assertEquals(AndroidOemProfile.COLOROS, AndroidOemProfile.detect("OnePlus", "OnePlus"))
+        assertEquals(AndroidOemProfile.COLOROS, AndroidOemProfile.detect("OPPO", "realme"))
+        assertEquals(AndroidOemProfile.HYPEROS, AndroidOemProfile.detect("Xiaomi", "Redmi"))
+        assertEquals(AndroidOemProfile.ORIGINOS, AndroidOemProfile.detect("vivo", "iQOO"))
+        assertEquals(AndroidOemProfile.HARMONY_MAGIC, AndroidOemProfile.detect("HUAWEI", "HUAWEI"))
+        assertEquals(AndroidOemProfile.HARMONY_MAGIC, AndroidOemProfile.detect("HONOR", "HONOR"))
+        assertEquals(AndroidOemProfile.ONEUI, AndroidOemProfile.detect("samsung", "samsung"))
+        assertEquals(AndroidOemProfile.GENERIC_ANDROID, AndroidOemProfile.detect("Google", "google"))
+        assertEquals(AndroidOemProfile.GENERIC_ANDROID, AndroidOemProfile.detect("Sony", "Sony"))
+    }
+
+    private fun buildSbn(
+        pkg: String,
+        title: String,
+        shortText: String,
+        bigText: String?,
+        flags: Int,
+        postTime: Long
+    ): StatusBarNotification {
+        val notif = Notification().apply {
+            this.flags = flags
+            extras = Bundle().apply {
+                putCharSequence(Notification.EXTRA_TITLE, title)
+                putCharSequence(Notification.EXTRA_TEXT, shortText)
+                if (bigText != null) putCharSequence(Notification.EXTRA_BIG_TEXT, bigText)
+            }
+        }
+        @Suppress("DEPRECATION")
+        return StatusBarNotification(
+            pkg,
+            pkg,
+            101,
+            null,
+            1000,
+            1000,
+            0,
+            notif,
+            UserHandle.getUserHandleForUid(1000),
+            postTime
+        )
+    }
+}

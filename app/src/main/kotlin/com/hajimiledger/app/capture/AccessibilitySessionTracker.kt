@@ -1,0 +1,160 @@
+package com.hajimiledger.app.capture
+
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Tracks active payment completion page sessions for AccessibilityService (SPEC.md §4.4.2).
+ * - Repeated redraws on the SAME unexited completion page (same package, window class, windowId,
+ *   and normalized completion content within [SAME_CONTENT_REENTRY_GAP_MS]) reuse the same
+ *   session key so L1/L2 suppresses redraw storms.
+ * - Navigating to a non-payment screen ([onNonPaymentContent]), switching window/class/windowId,
+ *   receiving a new `TYPE_WINDOW_STATE_CHANGED` relaunch after [WINDOW_STATE_RELAUNCH_GUARD_MS],
+ *   leaving the app ([reset]), observing different payment text under the same class, OR seeing
+ *   even identical payment text after a quiet gap >= [SAME_CONTENT_REENTRY_GAP_MS] increments
+ *   the session counter so consecutive transactions are never silently collapsed into one key.
+ */
+class AccessibilitySessionTracker {
+    private val sequence = AtomicLong(0L)
+    private var currentPackage: String? = null
+    private var currentWindowClass: String? = null
+    private var currentWindowId: Int = UNSET_WINDOW_ID
+    private var currentCompletionFingerprint: String? = null
+    private var lastCompletionEpochMs: Long = 0L
+    private var currentSessionKey: String? = null
+
+    @Synchronized
+    fun onWindowStateChanged(
+        packageName: String,
+        windowClassName: String?,
+        windowId: Int = UNSET_WINDOW_ID,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): String {
+        val normalizedClass = windowClassName?.trim().orEmpty()
+        val windowIdChanged = windowId != UNSET_WINDOW_ID &&
+            currentWindowId != UNSET_WINDOW_ID &&
+            windowId != currentWindowId
+        val relaunchedSameClassAfterCompletion = currentCompletionFingerprint != null &&
+            (nowEpochMs - lastCompletionEpochMs) >= WINDOW_STATE_RELAUNCH_GUARD_MS
+        if (packageName != currentPackage ||
+            normalizedClass != currentWindowClass ||
+            windowIdChanged ||
+            relaunchedSameClassAfterCompletion ||
+            currentSessionKey == null
+        ) {
+            return startNewSessionLocked(packageName, normalizedClass, windowId, fingerprint = null, nowEpochMs = 0L)
+        }
+        return currentSessionKey!!
+    }
+
+    @Synchronized
+    fun currentOrNewSessionKey(packageName: String): String {
+        if (packageName != currentPackage || currentSessionKey == null) {
+            return startNewSessionLocked(packageName, "", UNSET_WINDOW_ID, fingerprint = null, nowEpochMs = 0L)
+        }
+        return currentSessionKey!!
+    }
+
+    /**
+     * Called when the foreground Accessibility content in [packageName] is NOT a payment
+     * completion screen (e.g., user dismissed the payment receipt back to chat/home inside the
+     * same single-Activity host). Ends any active completion session so the next payment receipt
+     * is guaranteed a fresh session key.
+     */
+    @Synchronized
+    fun onNonPaymentContent(packageName: String) {
+        if (currentPackage == packageName && currentCompletionFingerprint != null) {
+            currentCompletionFingerprint = null
+            lastCompletionEpochMs = 0L
+            currentSessionKey = null
+        }
+    }
+
+    /**
+     * Resolves the session key for an extracted payment completion screen.
+     * Reuses the active session key ONLY when the package, window class, windowId (if known),
+     * and completion screen fingerprint all match within [SAME_CONTENT_REENTRY_GAP_MS].
+     */
+    @Synchronized
+    fun resolveCompletionSessionKey(
+        packageName: String,
+        windowClassName: String?,
+        windowId: Int = UNSET_WINDOW_ID,
+        completionText: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): String {
+        val normalizedClass = windowClassName?.trim().orEmpty()
+        val fingerprint = normalizeFingerprint(completionText)
+        val classMismatch = normalizedClass.isNotEmpty() &&
+            !currentWindowClass.isNullOrEmpty() &&
+            normalizedClass != currentWindowClass
+        val windowIdChanged = windowId != UNSET_WINDOW_ID &&
+            currentWindowId != UNSET_WINDOW_ID &&
+            windowId != currentWindowId
+        val fingerprintChanged = currentCompletionFingerprint != null &&
+            currentCompletionFingerprint != fingerprint
+        val idleGapElapsed = currentCompletionFingerprint != null &&
+            lastCompletionEpochMs > 0L &&
+            (nowEpochMs - lastCompletionEpochMs) >= SAME_CONTENT_REENTRY_GAP_MS
+
+        if (currentSessionKey == null ||
+            packageName != currentPackage ||
+            classMismatch ||
+            windowIdChanged ||
+            fingerprintChanged ||
+            idleGapElapsed
+        ) {
+            return startNewSessionLocked(packageName, normalizedClass, windowId, fingerprint, nowEpochMs)
+        }
+
+        if (currentWindowClass.isNullOrEmpty() && normalizedClass.isNotEmpty()) {
+            currentWindowClass = normalizedClass
+        }
+        if (currentWindowId == UNSET_WINDOW_ID && windowId != UNSET_WINDOW_ID) {
+            currentWindowId = windowId
+        }
+        currentCompletionFingerprint = fingerprint
+        lastCompletionEpochMs = nowEpochMs
+        return currentSessionKey!!
+    }
+
+    @Synchronized
+    fun reset() {
+        currentPackage = null
+        currentWindowClass = null
+        currentWindowId = UNSET_WINDOW_ID
+        currentCompletionFingerprint = null
+        lastCompletionEpochMs = 0L
+        currentSessionKey = null
+    }
+
+    private fun startNewSessionLocked(
+        packageName: String,
+        windowClass: String,
+        windowId: Int,
+        fingerprint: String?,
+        nowEpochMs: Long
+    ): String {
+        currentPackage = packageName
+        currentWindowClass = windowClass
+        currentWindowId = windowId
+        currentCompletionFingerprint = fingerprint
+        lastCompletionEpochMs = if (fingerprint != null) nowEpochMs else 0L
+        val id = sequence.incrementAndGet()
+        val key = "acc:$packageName#$id"
+        currentSessionKey = key
+        return key
+    }
+
+    private fun normalizeFingerprint(text: String): String {
+        return text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("|")
+    }
+
+    companion object {
+        const val UNSET_WINDOW_ID: Int = -1
+        const val WINDOW_STATE_RELAUNCH_GUARD_MS: Long = 1_500L
+        const val SAME_CONTENT_REENTRY_GAP_MS: Long = 15_000L
+    }
+}

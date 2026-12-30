@@ -1,0 +1,184 @@
+package com.hajimiledger.core.parser.rules
+
+import com.hajimiledger.core.model.CaptureChannel
+import com.hajimiledger.core.model.SourceChannel
+import com.hajimiledger.core.model.TransactionType
+import com.hajimiledger.core.parser.CaptureRule
+import com.hajimiledger.core.parser.MerchantNormalizer
+import com.hajimiledger.core.parser.MoneyTextExtractor
+import com.hajimiledger.core.parser.ParsedTransactionCandidate
+import com.hajimiledger.core.parser.RawCaptureEvent
+import com.hajimiledger.core.parser.SupportedPackages
+
+internal object RuleExtractHelpers {
+    private val TRADE_NO_REGEX = Regex(
+        "(?:交易单号|订单号|订单编号|流水号|商户单号)\\s*[:：]?\\s*([A-Za-z0-9_-]{8,40})"
+    )
+
+    private val PAY_METHOD_REGEX = Regex(
+        "(?:支付方式|付款方式|扣款账户|扣款方式)\\s*[:：]?\\s*([^\\n，,。；;]{2,28})"
+    )
+
+    private val MERCHANT_LABEL_REGEX = Regex(
+        "(?:收款方|商户全称|商户名称|商户|商品|付款给)\\s*[:：]?\\s*([^\\n，,。；;¥￥$]{2,40})"
+    )
+
+    fun extractTradeNo(text: String): String? =
+        TRADE_NO_REGEX.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun extractPayMethod(text: String): String? {
+        PAY_METHOD_REGEX.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val cardTail = MerchantNormalizer.extractCardLast4(text)
+        if (cardTail != null) {
+            val bankPrefix = BankNameDictionary.findBankName(text)
+            return if (bankPrefix != null) "$bankPrefix($cardTail)" else cardTail
+        }
+        return when {
+            text.contains("零钱通") -> "零钱通"
+            text.contains("零钱") -> "微信零钱"
+            text.contains("花呗") -> "花呗"
+            text.contains("余额宝") -> "余额宝"
+            text.contains("支付宝余额") -> "支付宝"
+            else -> null
+        }
+    }
+
+    fun extractLabeledMerchant(text: String): String? =
+        MERCHANT_LABEL_REGEX.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+class WeChatAccessibilityRule : CaptureRule {
+    override val ruleId: String = "wechat_accessibility_v1"
+    override val priority: Int = 10
+
+    override fun supports(event: RawCaptureEvent): Boolean =
+        event.channel == CaptureChannel.ACCESSIBILITY && event.packageName == SupportedPackages.WECHAT
+
+    override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
+        val combined = "${event.title}\n${event.text}"
+        val type = when {
+            combined.contains("退款成功") || combined.contains("已退回") -> TransactionType.REFUND
+            combined.contains("收款成功") || combined.contains("已收钱") -> TransactionType.INCOME
+            combined.contains("支付成功") || combined.contains("付款成功") -> TransactionType.EXPENSE
+            else -> return null
+        }
+
+        val money = MoneyTextExtractor.extractForeignMoney(combined)
+            ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
+            ?: return null
+
+        val bankConfirmedCny = if (money.currency.code != "CNY") {
+            MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
+        } else {
+            null
+        }
+
+        val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: extractLineMerchant(event.text)
+            ?: "微信支付"
+        val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "微信支付" }
+        val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
+
+        return ParsedTransactionCandidate(
+            type = type,
+            originalAmountMinor = money.amountMinor,
+            originalCurrency = money.currency,
+            bankConfirmedBaseMinor = bankConfirmedCny,
+            merchantRaw = rawMerchant,
+            merchantNormalized = normalized,
+            accountHint = RuleExtractHelpers.extractPayMethod(combined) ?: "微信零钱",
+            sourceChannel = SourceChannel.WECHAT_PAY,
+            captureChannel = event.channel,
+            externalTradeNamespace = if (tradeNo != null) SourceChannel.WECHAT_PAY.name else null,
+            externalTradeNo = tradeNo,
+            sourceInstanceKey = event.sourceInstanceKey,
+            occurredAtEpochMs = event.occurredAtEpochMs,
+            matchedRuleId = ruleId
+        )
+    }
+
+    private fun extractLineMerchant(text: String): String? {
+        val ignoreTokens = setOf("支付成功", "付款成功", "完成", "收款成功", "退款成功", "微信支付", "查看详情", "立即评价")
+        return text.lines()
+            .map { it.trim() }
+            .firstOrNull { line ->
+                line.length in 2..36 &&
+                    line !in ignoreTokens &&
+                    !line.startsWith("¥") &&
+                    !line.startsWith("￥") &&
+                    !line.startsWith("$") &&
+                    !line.contains("支付方式") &&
+                    !line.contains("交易单号") &&
+                    !line.matches(Regex("^[\\d.,\\s]+$"))
+            }
+    }
+}
+
+class WeChatNotificationRule : CaptureRule {
+    override val ruleId: String = "wechat_notification_v1"
+    override val priority: Int = 20
+
+    private val OFFICIAL_WECHAT_PAY_CUE = Regex(
+        "微信支付|微信收款助手|微信支付凭证|已支付|付款成功|支付成功|收款到账|二维码收款|已收款|退款成功|原路退回|已退回"
+    )
+
+    override fun supports(event: RawCaptureEvent): Boolean =
+        event.channel == CaptureChannel.NOTIFICATION && event.packageName == SupportedPackages.WECHAT
+
+    override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
+        // Defer official bank/credit-card account notifications inside WeChat to BankAndForeignRules
+        if (BankNameDictionary.isWeChatBankOfficialNotification(event)) {
+            return null
+        }
+        val combined = "${event.title}\n${event.text}"
+        // Guard against ordinary WeChat friend chat messages that happen to mention yuan amounts
+        if (!OFFICIAL_WECHAT_PAY_CUE.containsMatchIn(combined)) {
+            return null
+        }
+
+        val type = when {
+            combined.contains("退款") || combined.contains("原路退回") || combined.contains("已退回") ->
+                TransactionType.REFUND
+            combined.contains("收款到账") || combined.contains("二维码收款") ||
+                combined.contains("已收款") || combined.contains("收款成功") ->
+                TransactionType.INCOME
+            combined.contains("微信支付凭证") || combined.contains("已支付") ||
+                combined.contains("付款成功") || combined.contains("支付成功") ||
+                combined.contains("扣款") || combined.contains("付款") ->
+                TransactionType.EXPENSE
+            else -> return null
+        }
+
+        val money = MoneyTextExtractor.extractForeignMoney(combined)
+            ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
+            ?: return null
+        val bankConfirmedCny = if (money.currency.code != "CNY") {
+            MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
+        } else {
+            null
+        }
+
+        val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: Regex("(?:付款给|向)\\s*([^\\s，,。¥￥]{2,30})").find(combined)?.groupValues?.get(1)
+            ?: "微信支付"
+        val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "微信支付" }
+        val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
+
+        return ParsedTransactionCandidate(
+            type = type,
+            originalAmountMinor = money.amountMinor,
+            originalCurrency = money.currency,
+            bankConfirmedBaseMinor = bankConfirmedCny,
+            merchantRaw = rawMerchant,
+            merchantNormalized = normalized,
+            accountHint = RuleExtractHelpers.extractPayMethod(combined) ?: "微信零钱",
+            sourceChannel = SourceChannel.WECHAT_PAY,
+            captureChannel = event.channel,
+            externalTradeNamespace = if (tradeNo != null) SourceChannel.WECHAT_PAY.name else null,
+            externalTradeNo = tradeNo,
+            sourceInstanceKey = event.sourceInstanceKey,
+            occurredAtEpochMs = event.occurredAtEpochMs,
+            matchedRuleId = ruleId
+        )
+    }
+}

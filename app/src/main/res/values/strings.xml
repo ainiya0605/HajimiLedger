@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">基米记米</string>
+    <string name="bootstrap_subtitle">纯本地离线自动记账</string>
+    <string name="bootstrap_privacy_title">零网络权限保护</string>
+    <string name="bootstrap_privacy_desc">应用未申请网络访问权限，所有账本数据仅存储在本地设备。</string>
+    <string name="bootstrap_currency_title">多币种精确核算引擎就绪</string>
+    <string name="bootstrap_base_currency">本位币：%1$s（%2$s）</string>
+    <string name="bootstrap_supported_currencies">已启用币种（%1$d 种）：%2$s</string>
+
+    <string name="notification_listener_label">基米记米 支付通知识别</string>
+    <string name="accessibility_service_label">基米记米 支付完成页识别</string>
+    <string name="accessibility_service_description">仅监听微信与支付宝的支付完成页面以补齐自动记账，跳过所有密码输入框，数据 100% 留存本地不联网。</string>
+    <string name="notification_channel_auto_booking_name">自动记账提醒</string>
+    <string name="notification_channel_auto_booking_desc">展示自动识别入账结果，支持快捷修改分类或一键撤回。</string>
+    <string name="notification_action_edit">修改</string>
+    <string name="notification_action_undo">撤回</string>
+    <string name="floating_summary_format">%1$s  %2$s</string>
+    <string name="floating_save_countdown">保存 (%1$ds)</string>
+</resources>

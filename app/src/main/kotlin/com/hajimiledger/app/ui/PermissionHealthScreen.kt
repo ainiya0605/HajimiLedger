@@ -1,0 +1,322 @@
+package com.hajimiledger.app.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hajimiledger.app.R
+import com.hajimiledger.app.capture.AndroidOemProfile
+import com.hajimiledger.app.capture.PermissionHealthChecker
+import com.hajimiledger.app.data.AppPreferences
+import com.hajimiledger.app.data.AppPreferencesStore
+import com.hajimiledger.app.data.InteractionMode
+import kotlinx.coroutines.launch
+
+@Composable
+fun PermissionHealthScreen(
+    preferencesStore: AppPreferencesStore,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val prefs by preferencesStore.preferencesFlow.collectAsState(initial = AppPreferences())
+    var health by remember { mutableStateOf(PermissionHealthChecker.inspect(context)) }
+    val detectedProfile = remember { AndroidOemProfile.detectCurrentDevice() }
+    var selectedProfile by remember { mutableStateOf(detectedProfile) }
+
+    val postNotifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        health = PermissionHealthChecker.inspect(context)
+    }
+
+    // Refresh live permission snapshot whenever user returns from Android system settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                health = PermissionHealthChecker.inspect(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(
+            text = stringResource(R.string.bootstrap_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        // Privacy guarantee card
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.bootstrap_privacy_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = stringResource(R.string.bootstrap_privacy_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Multi-brand Android OEM guide card (auto-detects current phone + supports switching any brand)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "多品牌安卓解锁与保活指引（当前识别：${detectedProfile.shortLabel}）",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (profile in AndroidOemProfile.entries) {
+                        FilterChip(
+                            selected = selectedProfile == profile,
+                            onClick = { selectedProfile = profile },
+                            label = { Text(profile.shortLabel) }
+                        )
+                    }
+                }
+                Text(
+                    text = "【${selectedProfile.title}】",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Text(
+                    text = "受限设置解锁：${selectedProfile.restrictedSettingsGuide}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "后台保活建议：${selectedProfile.keepAliveGuide}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "无银行短信也能自动记：在银行 App 开启免费「动账消息推送」，或在微信关注银行官方公众号并开启「微信通知显示消息详情」；电脑网页刷卡若未收到推送，可随时点右下角「+ 记一笔」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                OutlinedButton(
+                    onClick = {
+                        PermissionHealthChecker.launchSafely(
+                            context,
+                            PermissionHealthChecker.appDetailsIntent(context)
+                        )
+                    }
+                ) {
+                    Text("打开本应用详情（解锁受限设置 / 保活）")
+                }
+            }
+        }
+
+        // Auto-capture master toggle + interaction mode selector
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("自动记账总开关", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (prefs.autoCaptureEnabled) "已开启双通道监听" else "已暂停自动入账",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.autoCaptureEnabled,
+                        onCheckedChange = { checked ->
+                            scope.launch { preferencesStore.setAutoCaptureEnabled(checked) }
+                        }
+                    )
+                }
+
+                Text("入账交互模式", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = prefs.interactionMode == InteractionMode.SILENT_AUTO_BOOK,
+                        onClick = {
+                            scope.launch { preferencesStore.setInteractionMode(InteractionMode.SILENT_AUTO_BOOK) }
+                        },
+                        label = { Text("静默入账+通知（默认）") }
+                    )
+                    FilterChip(
+                        selected = prefs.interactionMode == InteractionMode.FLOATING_CONFIRM_POPUP,
+                        onClick = {
+                            scope.launch { preferencesStore.setInteractionMode(InteractionMode.FLOATING_CONFIRM_POPUP) }
+                        },
+                        label = { Text("悬浮确认窗(${prefs.floatingCountdownSeconds}s)") }
+                    )
+                }
+            }
+        }
+
+        // Live 5-item Permission Health Checklist
+        PermissionItemCard(
+            title = "1. 通知使用权（必选核心）",
+            description = "捕获微信/支付宝/云闪付/银行 App/微信银行公众号/各品牌短信与外币扣款通知（零短信权限）。",
+            granted = health.notificationListenerGranted,
+            actionLabel = "前往开启",
+            onAction = {
+                PermissionHealthChecker.launchSafely(
+                    context,
+                    PermissionHealthChecker.notificationListenerSettingsIntent()
+                )
+            }
+        )
+
+        PermissionItemCard(
+            title = "2. 无障碍服务（推荐，可单独开关）",
+            description = "仅白名单监听微信/支付宝支付完成页，补齐扫码不弹通知的盲区，严格跳过密码框。",
+            granted = health.accessibilityServiceEnabled,
+            actionLabel = "前往开启",
+            onAction = {
+                PermissionHealthChecker.launchSafely(
+                    context,
+                    PermissionHealthChecker.accessibilitySettingsIntent()
+                )
+            }
+        )
+
+        PermissionItemCard(
+            title = "3. 通知发送权限（Android 13+）",
+            description = "用于发送「已自动记账」快捷提示（支持一键修改分类或撤回）。",
+            granted = health.postNotificationsGranted,
+            actionLabel = "授予权限",
+            onAction = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    health = PermissionHealthChecker.inspect(context)
+                }
+            }
+        )
+
+        PermissionItemCard(
+            title = "4. 悬浮窗权限（仅悬浮确认窗模式需要）",
+            description = "未开启时将自动优雅降级为静默入账通知，不会丢账。",
+            granted = health.overlayPermissionGranted,
+            actionLabel = "前往授权",
+            onAction = {
+                PermissionHealthChecker.launchSafely(
+                    context,
+                    PermissionHealthChecker.overlaySettingsIntent(context)
+                )
+            }
+        )
+
+        PermissionItemCard(
+            title = "5. 忽略电池优化（全品牌通用保活）",
+            description = "防止息屏后系统回收监听服务；建议按上方对应品牌指引同时开启自启动并锁定后台。",
+            granted = health.batteryOptimizationIgnored,
+            actionLabel = "加入白名单",
+            onAction = {
+                PermissionHealthChecker.launchSafely(
+                    context,
+                    PermissionHealthChecker.ignoreBatteryOptimizationIntent(context)
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun PermissionItemCard(
+    title: String,
+    description: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (granted) "状态：已就绪" else "状态：未开启",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
+            if (granted) {
+                OutlinedButton(onClick = onAction) { Text("检查") }
+            } else {
+                Button(onClick = onAction) { Text(actionLabel) }
+            }
+        }
+    }
+}

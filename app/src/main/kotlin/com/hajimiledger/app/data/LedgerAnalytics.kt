@@ -1,0 +1,225 @@
+package com.hajimiledger.app.data
+
+import com.hajimiledger.app.data.db.AccountWithBalanceRow
+import com.hajimiledger.app.data.db.CategoryEntity
+import com.hajimiledger.app.data.db.ExchangeRateEntity
+import com.hajimiledger.app.data.db.TransactionEntity
+import com.hajimiledger.core.model.AccountType
+import com.hajimiledger.core.model.CurrencyConverter
+import com.hajimiledger.core.model.CurrencySpec
+import com.hajimiledger.core.model.TransactionType
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+data class CategoryBreakdownItem(
+    val categoryId: Long?,
+    val categoryName: String,
+    val totalBookedMinor: Long,
+    val sharePercent: Int,
+    val transactionCount: Int
+)
+
+data class DailySpendPoint(
+    val dayOfMonth: Int,
+    val netExpenseMinor: Long
+)
+
+data class ForeignCurrencySummaryItem(
+    val currency: CurrencySpec,
+    val totalOriginalMinor: Long,
+    val totalBookedCnyMinor: Long,
+    val transactionCount: Int
+)
+
+data class NetWorthSnapshot(
+    val totalAssetsCnyMinor: Long,
+    val totalLiabilitiesCnyMinor: Long,
+    val netWorthCnyMinor: Long,
+    val missingRateCurrencies: List<String>
+)
+
+/**
+ * Pure exact-integer ledger aggregation helpers for Phase 5 Home / Stats / Accounts screens.
+ * Never uses Float/Double for currency accumulation; BigDecimal is used only for display ratios.
+ */
+object LedgerAnalytics {
+
+    fun monthBoundsEpochMs(yearMonth: YearMonth, zoneId: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> {
+        val start = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val end = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        return start to end
+    }
+
+    fun groupByLocalDate(
+        transactions: List<TransactionEntity>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<Pair<LocalDate, List<TransactionEntity>>> {
+        return transactions
+            .groupBy { Instant.ofEpochMilli(it.occurredAtEpochMs).atZone(zoneId).toLocalDate() }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (date, list) ->
+                date to list.sortedWith(compareByDescending<TransactionEntity> { it.occurredAtEpochMs }.thenByDescending { it.id })
+            }
+    }
+
+    fun computeDayNetExpenseMinor(dayTransactions: List<TransactionEntity>): Long {
+        var total = 0L
+        for (tx in dayTransactions) {
+            when (tx.type) {
+                TransactionType.EXPENSE.name -> total = Math.addExact(total, tx.bookedAmountMinor)
+                TransactionType.REFUND.name -> total = Math.subtractExact(total, tx.bookedAmountMinor)
+            }
+        }
+        return total
+    }
+
+    fun computeCategoryBreakdown(
+        transactions: List<TransactionEntity>,
+        categoriesById: Map<Long, CategoryEntity>,
+        forIncome: Boolean
+    ): List<CategoryBreakdownItem> {
+        val targetType = if (forIncome) TransactionType.INCOME.name else TransactionType.EXPENSE.name
+        val filtered = transactions.filter { it.type == targetType }
+        if (filtered.isEmpty()) return emptyList()
+
+        val grouped = filtered.groupBy { it.categoryId }
+        val grandTotal = filtered.fold(0L) { acc, tx -> Math.addExact(acc, tx.bookedAmountMinor) }
+        if (grandTotal <= 0L) return emptyList()
+
+        return grouped.entries.map { (catId, list) ->
+            val sum = list.fold(0L) { acc, tx -> Math.addExact(acc, tx.bookedAmountMinor) }
+            val pct = BigDecimal.valueOf(sum)
+                .multiply(BigDecimal.valueOf(100L))
+                .divide(BigDecimal.valueOf(grandTotal), 0, RoundingMode.HALF_UP)
+                .toInt()
+                .coerceIn(0, 100)
+            CategoryBreakdownItem(
+                categoryId = catId,
+                categoryName = catId?.let { categoriesById[it]?.name } ?: "未分类",
+                totalBookedMinor = sum,
+                sharePercent = pct,
+                transactionCount = list.size
+            )
+        }.sortedByDescending { it.totalBookedMinor }
+    }
+
+    fun computeDailyExpenseTrend(
+        yearMonth: YearMonth,
+        transactions: List<TransactionEntity>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<DailySpendPoint> {
+        val daysInMonth = yearMonth.lengthOfMonth()
+        val totals = LongArray(daysInMonth + 1)
+        for (tx in transactions) {
+            val day = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).dayOfMonth
+            if (day in 1..daysInMonth) {
+                when (tx.type) {
+                    TransactionType.EXPENSE.name -> totals[day] = Math.addExact(totals[day], tx.bookedAmountMinor)
+                    TransactionType.REFUND.name -> totals[day] = Math.subtractExact(totals[day], tx.bookedAmountMinor)
+                }
+            }
+        }
+        return (1..daysInMonth).map { day ->
+            DailySpendPoint(dayOfMonth = day, netExpenseMinor = totals[day].coerceAtLeast(0L))
+        }
+    }
+
+    /**
+     * Summarizes non-CNY net spending (EXPENSE minus REFUND) for the month (SPEC.md §5.2).
+     */
+    fun computeForeignCurrencySummary(transactions: List<TransactionEntity>): List<ForeignCurrencySummaryItem> {
+        val foreignTxs = transactions.filter {
+            it.originalCurrency != CurrencySpec.CNY.code &&
+                (it.type == TransactionType.EXPENSE.name || it.type == TransactionType.REFUND.name)
+        }
+        if (foreignTxs.isEmpty()) return emptyList()
+
+        return foreignTxs.groupBy { CurrencySpec.of(it.originalCurrency) }
+            .entries
+            .map { (currency, list) ->
+                var origNet = 0L
+                var cnyNet = 0L
+                for (tx in list) {
+                    if (tx.type == TransactionType.EXPENSE.name) {
+                        origNet = Math.addExact(origNet, tx.originalAmountMinor)
+                        cnyNet = Math.addExact(cnyNet, tx.bookedAmountMinor)
+                    } else {
+                        origNet = Math.subtractExact(origNet, tx.originalAmountMinor)
+                        cnyNet = Math.subtractExact(cnyNet, tx.bookedAmountMinor)
+                    }
+                }
+                ForeignCurrencySummaryItem(
+                    currency = currency,
+                    totalOriginalMinor = origNet,
+                    totalBookedCnyMinor = cnyNet,
+                    transactionCount = list.size
+                )
+            }
+            .sortedByDescending { it.totalBookedCnyMinor }
+    }
+
+    fun computeNetWorthSnapshot(
+        accounts: List<AccountWithBalanceRow>,
+        exchangeRates: List<ExchangeRateEntity>
+    ): NetWorthSnapshot {
+        val rateMap = exchangeRates.associate { it.currencyCode to it.rateToCnyMicros }
+        var totalAssets = 0L
+        var totalLiabilities = 0L
+        val missingCurrencies = LinkedHashSet<String>()
+
+        for (acc in accounts) {
+            if (acc.currentBalanceMinor == Long.MIN_VALUE) {
+                throw com.hajimiledger.core.model.MoneyOverflowException(
+                    "Account #${acc.id} balance overflows safe signed range"
+                )
+            }
+            val curr = CurrencySpec.of(acc.currencyCode)
+            val cnyBalance = if (curr == CurrencySpec.CNY) {
+                acc.currentBalanceMinor
+            } else {
+                val rate = rateMap[curr.code]
+                if (rate == null) {
+                    missingCurrencies.add(curr.code)
+                    continue
+                }
+                val isNegative = acc.currentBalanceMinor < 0L
+                val absMinor = if (isNegative) Math.negateExact(acc.currentBalanceMinor) else acc.currentBalanceMinor
+                val converted = try {
+                    CurrencyConverter.convertToBaseMinor(absMinor, curr, rate)
+                } catch (_: RuntimeException) {
+                    missingCurrencies.add(curr.code)
+                    continue
+                }
+                if (isNegative) Math.negateExact(converted) else converted
+            }
+
+            if (cnyBalance >= 0L) {
+                totalAssets = Math.addExact(totalAssets, cnyBalance)
+            } else {
+                totalLiabilities = Math.addExact(totalLiabilities, Math.negateExact(cnyBalance))
+            }
+        }
+
+        val netWorth = Math.subtractExact(totalAssets, totalLiabilities)
+        return NetWorthSnapshot(
+            totalAssetsCnyMinor = totalAssets,
+            totalLiabilitiesCnyMinor = totalLiabilities,
+            netWorthCnyMinor = netWorth,
+            missingRateCurrencies = missingCurrencies.toList()
+        )
+    }
+
+    fun accountTypeDisplayName(type: AccountType): String = when (type) {
+        AccountType.WECHAT -> "微信"
+        AccountType.ALIPAY -> "支付宝"
+        AccountType.DEBIT_CARD -> "储蓄卡"
+        AccountType.CREDIT_CARD -> "信用卡"
+        AccountType.CASH -> "现金"
+        AccountType.OTHER -> "其他账户"
+    }
+}

@@ -1,0 +1,631 @@
+package com.hajimiledger.core.parser
+
+import com.hajimiledger.core.model.CaptureChannel
+import com.hajimiledger.core.model.CurrencySpec
+import com.hajimiledger.core.model.SourceChannel
+import com.hajimiledger.core.model.TransactionType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Comprehensive real-world sample test suite (40+ real payment, foreign AI, refund, and negative filter samples)
+ * strictly verifying SPEC.md §4.1 - §4.3 & §7 Phase 3 acceptance criteria.
+ */
+class CaptureParserEngineTest {
+
+    private val engine = CaptureParserEngine()
+    private val baseTime = 1_767_050_000_000L
+
+    private fun notif(pkg: String, title: String, text: String, key: String = "notif:1"): RawCaptureEvent =
+        RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = pkg,
+            title = title,
+            text = text,
+            occurredAtEpochMs = baseTime,
+            sourceInstanceKey = key
+        )
+
+    private fun acc(pkg: String, title: String, text: String, session: String = "acc:1"): RawCaptureEvent =
+        RawCaptureEvent(
+            channel = CaptureChannel.ACCESSIBILITY,
+            packageName = pkg,
+            title = title,
+            text = text,
+            occurredAtEpochMs = baseTime,
+            sourceInstanceKey = session
+        )
+
+    private fun assertMatched(event: RawCaptureEvent): ParsedTransactionCandidate {
+        val outcome = engine.parse(event)
+        assertTrue("Expected Matched but got $outcome for: ${event.title} | ${event.text}", outcome is ParseOutcome.Matched)
+        return (outcome as ParseOutcome.Matched).candidate
+    }
+
+    // ==================== 1. WeChat Pay (Accessibility + Notification) ====================
+
+    @Test
+    fun `01 WeChat accessibility scan-to-pay receipt`() {
+        val c = assertMatched(
+            acc(
+                SupportedPackages.WECHAT,
+                "微信支付",
+                "支付成功\n瑞幸咖啡(国贸店)\n¥18.90\n支付方式：招商银行储蓄卡(8848)\n完成"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(1890L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.CNY, c.originalCurrency)
+        assertEquals("瑞幸咖啡(国贸店)", c.merchantNormalized)
+        assertEquals("招商银行储蓄卡(8848)", c.accountHint)
+        assertEquals(SourceChannel.WECHAT_PAY, c.sourceChannel)
+    }
+
+    @Test
+    fun `02 WeChat notification voucher with trade number`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "微信支付",
+                "微信支付凭证：已支付¥32.50，收款方：麦当劳，支付方式：零钱，交易单号：42000019992026123001"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(3250L, c.originalAmountMinor)
+        assertEquals("麦当劳", c.merchantNormalized)
+        assertEquals("WECHAT_PAY", c.externalTradeNamespace)
+        assertEquals("42000019992026123001", c.externalTradeNo)
+    }
+
+    @Test
+    fun `03 WeChat notification receipt with coupon prioritizes actual paid amount`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "微信支付",
+                "支付成功！已使用立减金5.00元，实付¥19.90，收款方：霸王茶姬"
+            )
+        )
+        assertEquals(1990L, c.originalAmountMinor)
+        assertEquals("霸王茶姬", c.merchantNormalized)
+    }
+
+    @Test
+    fun `04 WeChat notification income QR receipt`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "微信收款助手",
+                "二维码收款到账¥88.00元"
+            )
+        )
+        assertEquals(TransactionType.INCOME, c.type)
+        assertEquals(8800L, c.originalAmountMinor)
+    }
+
+    @Test
+    fun `05 WeChat notification refund`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "微信支付",
+                "退款成功：¥45.00已原路退回至零钱，商户：美团外卖"
+            )
+        )
+        assertEquals(TransactionType.REFUND, c.type)
+        assertEquals(4500L, c.originalAmountMinor)
+        assertEquals("美团外卖", c.merchantNormalized)
+    }
+
+    @Test
+    fun `06 WeChat ordinary friend chat mentioning yuan is NOT parsed`() {
+        val outcome = engine.parse(
+            notif(SupportedPackages.WECHAT, "小明", "明天记得带50元买奶茶")
+        )
+        assertTrue("Friend chat must be Unmatched, got $outcome", outcome is ParseOutcome.Unmatched)
+    }
+
+    // ==================== 2. Alipay (Accessibility + Notification) ====================
+
+    @Test
+    fun `07 Alipay accessibility payment success with Huabei`() {
+        val c = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "支付成功",
+                "支付成功\n星巴克中国\n¥36.00\n付款方式：花呗\n完成"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(3600L, c.originalAmountMinor)
+        assertEquals("星巴克中国", c.merchantNormalized)
+        assertEquals("花呗", c.accountHint)
+        assertEquals(SourceChannel.ALIPAY, c.sourceChannel)
+    }
+
+    @Test
+    fun `08 Alipay notification payment to merchant`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.ALIPAY,
+                "支付宝通知",
+                "你已成功向全家便利店付款12.80元，付款方式：余额宝"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(1280L, c.originalAmountMinor)
+        assertEquals("全家便利店", c.merchantNormalized)
+        assertEquals("余额宝", c.accountHint)
+    }
+
+    @Test
+    fun `09 Alipay notification transfer income`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.ALIPAY,
+                "支付宝通知",
+                "张三向你转账500.00元，已到账"
+            )
+        )
+        assertEquals(TransactionType.INCOME, c.type)
+        assertEquals(50_000L, c.originalAmountMinor)
+    }
+
+    @Test
+    fun `10 Alipay notification refund`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.ALIPAY,
+                "支付宝通知",
+                "退款通知：淘宝商品退款129.00元已退回花呗"
+            )
+        )
+        assertEquals(TransactionType.REFUND, c.type)
+        assertEquals(12_900L, c.originalAmountMinor)
+    }
+
+    // ==================== 3. UnionPay & Ecommerce (Meituan / JD / PDD / Douyin) ====================
+
+    @Test
+    fun `11 UnionPay consumption notification`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.UNIONPAY,
+                "云闪付",
+                "您尾号6612银行卡在沃尔玛超市消费156.80元"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(15_680L, c.originalAmountMinor)
+        assertEquals("沃尔玛超市", c.merchantNormalized)
+        assertEquals("6612", c.accountHint)
+        assertEquals(SourceChannel.UNIONPAY, c.sourceChannel)
+    }
+
+    @Test
+    fun `12 Meituan takeout order payment with coupon and order no`() {
+        val c = assertMatched(
+            notif(
+                "com.sankuai.meituan.takeoutnew",
+                "美团外卖",
+                "订单支付成功！【塔斯汀中国汉堡】优惠8.00元，实付24.50元，订单号：MT202612300099"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(2450L, c.originalAmountMinor)
+        assertEquals("塔斯汀中国汉堡", c.merchantNormalized)
+        assertEquals(SourceChannel.MEITUAN, c.sourceChannel)
+        assertEquals("MEITUAN", c.externalTradeNamespace)
+        assertEquals("MT202612300099", c.externalTradeNo)
+    }
+
+    @Test
+    fun `13 JD payment notification`() {
+        val c = assertMatched(
+            notif(
+                SupportedPackages.JD,
+                "京东",
+                "支付成功，实付¥299.00，商品：机械键盘键帽套装，订单号：JD202612308877"
+            )
+        )
+        assertEquals(29_900L, c.originalAmountMinor)
+        assertEquals(SourceChannel.JD, c.sourceChannel)
+        assertEquals("JD202612308877", c.externalTradeNo)
+    }
+
+    @Test
+    fun `14 PDD payment and refund notifications`() {
+        val pay = assertMatched(
+            notif(SupportedPackages.PDD, "拼多多", "支付成功！实付¥39.90，商品：数据线快充套装")
+        )
+        assertEquals(TransactionType.EXPENSE, pay.type)
+        assertEquals(3990L, pay.originalAmountMinor)
+        assertEquals(SourceChannel.PDD, pay.sourceChannel)
+
+        val refund = assertMatched(
+            notif(SupportedPackages.PDD, "拼多多", "退款成功，39.90元已原路退回您的付款账户")
+        )
+        assertEquals(TransactionType.REFUND, refund.type)
+        assertEquals(3990L, refund.originalAmountMinor)
+    }
+
+    @Test
+    fun `15 Douyin payment notification`() {
+        val c = assertMatched(
+            notif("com.ss.android.ugc.aweme", "抖音支付", "付款成功，实付¥68.00，商户：抖音商城自营店")
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(6800L, c.originalAmountMinor)
+        assertEquals(SourceChannel.DOUYIN, c.sourceChannel)
+    }
+
+    // ==================== 4. AI & Foreign Currency Payments (USD / EUR / JPY / HKD / GBP / SGD) ====================
+
+    @Test
+    fun `16 OpenAI USD charge via CMB SMS with dual confirmed CNY amount`() {
+        val c = assertMatched(
+            notif(
+                "com.oplus.mms",
+                "95555",
+                "【招商银行】您尾号1234信用卡在OPENAI *CHATGPT SUBSCR消费USD20.00，折合人民币145.60元。"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(2000L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.USD, c.originalCurrency)
+        assertEquals(14_560L, c.bankConfirmedBaseMinor)
+        assertEquals("OpenAI ChatGPT", c.merchantNormalized)
+        assertEquals("招商银行(1234)", c.accountHint)
+        assertEquals(SourceChannel.FOREIGN_CARD, c.sourceChannel)
+    }
+
+    @Test
+    fun `17 Anthropic Claude USD charge without CNY confirmation`() {
+        val c = assertMatched(
+            notif(
+                "com.android.mms",
+                "95566",
+                "【中国银行】您尾号4321卡在ANTHROPIC CLAUDE.AI消费美元20.00，当前余额充足。"
+            )
+        )
+        assertEquals(2000L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.USD, c.originalCurrency)
+        assertNull(c.bankConfirmedBaseMinor)
+        assertEquals("Anthropic Claude", c.merchantNormalized)
+        assertEquals("中国银行(4321)", c.accountHint)
+    }
+
+    @Test
+    fun `18 Cursor IDE USD charge in English SMS`() {
+        val c = assertMatched(
+            notif(
+                "com.android.mms",
+                "Bank Alert",
+                "Your card ending in 9012 was charged $20.00 at CURSOR AI PRO."
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(2000L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.USD, c.originalCurrency)
+        assertEquals("Cursor", c.merchantNormalized)
+        assertEquals("9012", c.accountHint)
+    }
+
+    @Test
+    fun `19 AWS cloud USD charge via Bank App`() {
+        val c = assertMatched(
+            notif(
+                "cmb.pb",
+                "招商银行",
+                "您尾号1234信用卡境外消费US$5.38，商户：AMAZON WEB SERVICES，入账人民币39.12元"
+            )
+        )
+        assertEquals(538L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.USD, c.originalCurrency)
+        assertEquals(3912L, c.bankConfirmedBaseMinor)
+        assertEquals("AWS", c.merchantNormalized)
+    }
+
+    @Test
+    fun `20 Google AI Cloud and GitHub Copilot foreign charges`() {
+        val google = assertMatched(
+            notif("com.oplus.mms", "95588", "【工商银行】尾号3344信用卡消费USD 19.99，商户：GOOGLE *GOOGLE ONE")
+        )
+        assertEquals("Google AI / Cloud", google.merchantNormalized)
+        assertEquals(1999L, google.originalAmountMinor)
+
+        val gh = assertMatched(
+            notif("com.oplus.mms", "95588", "【工商银行】尾号3344信用卡消费$10.00，商户：GITHUB INC")
+        )
+        assertEquals("GitHub", gh.merchantNormalized)
+        assertEquals(1000L, gh.originalAmountMinor)
+    }
+
+    @Test
+    fun `21 JPY zero-decimal foreign charge`() {
+        val c = assertMatched(
+            notif(
+                "com.android.mms",
+                "95566",
+                "【中国银行】您尾号5678全币种卡消费JPY 1,500，折合人民币73.00元，商户：TOKYO RAIL"
+            )
+        )
+        assertEquals(1500L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.JPY, c.originalCurrency)
+        assertEquals(7300L, c.bankConfirmedBaseMinor)
+    }
+
+    @Test
+    fun `22 EUR, GBP, SGD, and tri-currency USD on HKD card`() {
+        val eur = assertMatched(
+            notif("com.android.mms", "95555", "【招商银行】尾号1234消费EUR 18.50，商户：CLOUDFLARE")
+        )
+        assertEquals(CurrencySpec.EUR, eur.originalCurrency)
+        assertEquals(1850L, eur.originalAmountMinor)
+        assertEquals("Cloudflare", eur.merchantNormalized)
+
+        val gbp = assertMatched(
+            notif("com.android.mms", "95555", "【招商银行】尾号1234消费£12.99，商户：STEAM GAMES")
+        )
+        assertEquals(CurrencySpec.GBP, gbp.originalCurrency)
+        assertEquals(1299L, gbp.originalAmountMinor)
+        assertEquals("Steam", gbp.merchantNormalized)
+
+        val sgd = assertMatched(
+            notif("com.android.mms", "95555", "【招商银行】尾号1234消费SGD 15.00，商户：APPLE.COM/BILL")
+        )
+        assertEquals(CurrencySpec.SGD, sgd.originalCurrency)
+        assertEquals("Apple Services", sgd.merchantNormalized)
+
+        val triHkd = assertMatched(
+            notif(
+                "com.android.mms",
+                "95555",
+                "【招商银行】尾号8899港币卡在OPENAI消费USD 20.00，折合人民币145.60元，入账HKD 156.20"
+            )
+        )
+        assertEquals(CurrencySpec.USD, triHkd.originalCurrency)
+        assertEquals(2000L, triHkd.originalAmountMinor)
+        assertEquals(14_560L, triHkd.bankConfirmedBaseMinor)
+        assertEquals(15_620L, triHkd.accountCurrencyConfirmedMinor)
+        assertEquals("HKD", triHkd.accountCurrencyCode)
+    }
+
+    @Test
+    fun `23 Foreign currency refund`() {
+        val c = assertMatched(
+            notif(
+                "com.android.mms",
+                "95555",
+                "【招商银行】您尾号1234信用卡在OPENAI退款USD20.00，折合人民币145.60元"
+            )
+        )
+        assertEquals(TransactionType.REFUND, c.type)
+        assertEquals(2000L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.USD, c.originalCurrency)
+        assertEquals(14_560L, c.bankConfirmedBaseMinor)
+    }
+
+    // ==================== 5. Domestic Chinese Bank SMS & App Notifications ====================
+
+    @Test
+    fun `24 CMB debit SMS expense ignores trailing account balance`() {
+        val c = assertMatched(
+            notif(
+                "com.oplus.mms",
+                "95555",
+                "【招商银行】您账户8848于12月30日快捷支付支出人民币28.50元，商户：财付通，余额12,345.67元。"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(2850L, c.originalAmountMinor)
+        assertEquals(CurrencySpec.CNY, c.originalCurrency)
+        assertEquals("财付通", c.merchantNormalized)
+        assertEquals("招商银行(8848)", c.accountHint)
+        assertEquals(SourceChannel.BANK_SMS, c.sourceChannel)
+    }
+
+    @Test
+    fun `25 Credit card expense with 入账 phrasing is still classified as EXPENSE not INCOME`() {
+        val c = assertMatched(
+            notif(
+                "cmb.pb",
+                "招商银行",
+                "您尾号1234信用卡消费人民币145.60元，已入账，摘要：境外消费"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, c.type)
+        assertEquals(14_560L, c.originalAmountMinor)
+        assertEquals(SourceChannel.BANK_APP, c.sourceChannel)
+    }
+
+    @Test
+    fun `26 ICBC salary income SMS`() {
+        val c = assertMatched(
+            notif(
+                "com.android.mms",
+                "95588",
+                "【工商银行】您尾号7788卡12月30日代发工资收入15,000.00元，可用余额35,200.00元。"
+            )
+        )
+        assertEquals(TransactionType.INCOME, c.type)
+        assertEquals(1_500_000L, c.originalAmountMinor)
+        assertEquals("工商银行(7788)", c.accountHint)
+    }
+
+    @Test
+    fun `27 CCB and ABC expense and refund bank SMS`() {
+        val ccb = assertMatched(
+            notif("com.android.mms", "95533", "【建设银行】您尾号2233储蓄卡支取消费66.50元，对方：支付宝，余额800.00元")
+        )
+        assertEquals(TransactionType.EXPENSE, ccb.type)
+        assertEquals(6650L, ccb.originalAmountMinor)
+        assertEquals("支付宝", ccb.merchantNormalized)
+
+        val abcRefund = assertMatched(
+            notif("com.android.mms", "95599", "【农业银行】您尾号4455借记卡收到退货退款120.00元，当前余额1920.00元")
+        )
+        assertEquals(TransactionType.REFUND, abcRefund.type)
+        assertEquals(12_000L, abcRefund.originalAmountMinor)
+    }
+
+    // ==================== 6. Negative Filters, Whitelist, and False-Positive Guards ====================
+
+    @Test
+    fun `28 Verification codes, OTPs, failed payments, and reminders are strictly blocked`() {
+        val blockedSamples = listOf(
+            notif("com.android.mms", "95555", "【招商银行】验证码884920，您正在支付¥299.00，切勿泄露给他人。"),
+            notif("com.android.mms", "Bank", "Your OTP 654321 for USD 20.00 payment at OpenAI."),
+            notif("com.android.mms", "95588", "【工商银行】动态密码123456用于快捷支付50.00元。"),
+            notif(SupportedPackages.WECHAT, "微信支付", "支付失败：余额不足，未能完成¥28.50付款。"),
+            notif(SupportedPackages.ALIPAY, "支付宝", "交易关闭：订单金额¥199.00待支付已超时关闭。"),
+            notif("com.android.mms", "95555", "【招商银行】还款提醒：您本期账单已出，应还金额¥3,520.00，请按时还款。"),
+            notif(SupportedPackages.MEITUAN_PACKAGES.first(), "美团", "领券啦！满30减15优惠券限量抢，限时特惠！"),
+            notif(SupportedPackages.PDD, "拼多多", "您有10元红包待领取，快邀请好友拼单中！"),
+            notif("com.android.mms", "95555", "【招商银行】异地登录提醒：您的手机银行已登录。"),
+            notif(SupportedPackages.ALIPAY, "支付宝", "您有一笔¥89.00订单待付款，点击去支付。")
+        )
+        for (sample in blockedSamples) {
+            val outcome = engine.parse(sample)
+            assertTrue("Expected IgnoredByFilter for '${sample.text}', got $outcome", outcome is ParseOutcome.IgnoredByFilter)
+        }
+    }
+
+    @Test
+    fun `29 Word containing otp substring like laptop is NOT falsely blocked`() {
+        val c = assertMatched(
+            notif("com.android.mms", "Bank", "Your card ending in 1234 was charged $999.00 at LAPTOP STORE.")
+        )
+        assertEquals(99_900L, c.originalAmountMinor)
+    }
+
+    @Test
+    fun `29b English declined, failed, insufficient funds, and cancelled payment alerts are strictly blocked`() {
+        val englishBlocked = listOf(
+            notif("com.android.mms", "Bank Alert", "Your card ending in 1234 purchase of $20.00 at OPENAI was declined."),
+            notif("com.android.mms", "Bank Alert", "Payment failed for $20.00 charge at ANTHROPIC CLAUDE."),
+            notif("com.android.mms", "Bank Alert", "Insufficient funds for USD 15.00 purchase at CURSOR."),
+            notif("com.android.mms", "Bank Alert", "Your $10.00 charge at GITHUB was rejected by issuer."),
+            notif("com.android.mms", "Bank Alert", "Transaction cancelled: USD 20.00 at OPENAI.")
+        )
+        for (sample in englishBlocked) {
+            val outcome = engine.parse(sample)
+            assertTrue("Expected IgnoredByFilter for '${sample.text}', got $outcome", outcome is ParseOutcome.IgnoredByFilter)
+        }
+    }
+
+    @Test
+    fun `30 Whitelist blocks unknown apps and non-WeChat-Alipay accessibility events`() {
+        val unknownNotif = engine.parse(notif("com.example.random", "支付成功", "已支付¥100.00"))
+        assertTrue(unknownNotif is ParseOutcome.IgnoredByFilter)
+
+        // Accessibility MUST reject bank/SMS packages per SPEC.md §4.1 & §6.2
+        val smsAcc = engine.parse(acc("com.android.mms", "招行", "支付成功¥100.00"))
+        assertTrue(smsAcc is ParseOutcome.IgnoredByFilter)
+
+        val bankAcc = engine.parse(acc("cmb.pb", "招行", "支付成功¥100.00"))
+        assertTrue(bankAcc is ParseOutcome.IgnoredByFilter)
+
+        // Non-bank carrier SMS with yuan amount is unmatched
+        val carrierSms = engine.parse(notif("com.android.mms", "10086", "【中国移动】您本月话费消费58.00元"))
+        assertTrue(carrierSms is ParseOutcome.Unmatched)
+    }
+
+    @Test
+    fun `31 Multi-brand OEM SMS packages and credit-card apps parse cleanly`() {
+        val multiBrandSmsPackages = listOf(
+            "com.samsung.android.messaging",
+            "com.hihonor.mms",
+            "com.huawei.message",
+            "com.miui.mms",
+            "com.vivo.mms",
+            "com.meizu.mms",
+            "com.sonyericsson.conversations"
+        )
+        for (pkg in multiBrandSmsPackages) {
+            val c = assertMatched(
+                notif(pkg, "95555", "【招商银行】您尾号8848储蓄卡快捷支付支出25.00元，商户：美团，余额1000.00元。")
+            )
+            assertEquals(2_500L, c.originalAmountMinor)
+            assertEquals(SourceChannel.BANK_SMS, c.sourceChannel)
+        }
+
+        // Credit card app push (e.g. PC web credit card payment with SMS disabled)
+        val creditApp = assertMatched(
+            notif("com.spdbccc.app", "浦大喜奔", "您尾号6677信用卡在OPENAI *CHATGPT消费USD20.00，折合人民币145.60元。")
+        )
+        assertEquals(CurrencySpec.USD, creditApp.originalCurrency)
+        assertEquals(2_000L, creditApp.originalAmountMinor)
+        assertEquals(14_560L, creditApp.bankConfirmedBaseMinor)
+        assertEquals(SourceChannel.FOREIGN_CARD, creditApp.sourceChannel)
+    }
+
+    @Test
+    fun `32 WeChat free bank official account alerts parse while private and group chats are rejected`() {
+        // Domestic CNY alert via WeChat Bank Official Account (zero bank SMS required)
+        val cnyAlert = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "招商银行",
+                "交易提醒：您尾号8848储蓄卡消费支出68.00元，商户：山姆会员商店"
+            )
+        )
+        assertEquals(6_800L, cnyAlert.originalAmountMinor)
+        assertEquals(SourceChannel.BANK_APP, cnyAlert.sourceChannel)
+        assertEquals("招商银行(8848)", cnyAlert.accountHint)
+
+        // Foreign USD PC-web credit card alert via WeChat Credit Card Official Account
+        val usdAlert = assertMatched(
+            notif(
+                SupportedPackages.WECHAT,
+                "招商银行信用卡",
+                "您尾号1234信用卡在OPENAI *CHATGPT消费USD20.00，折合人民币145.60元"
+            )
+        )
+        assertEquals(CurrencySpec.USD, usdAlert.originalCurrency)
+        assertEquals(2_000L, usdAlert.originalAmountMinor)
+        assertEquals(14_560L, usdAlert.bankConfirmedBaseMinor)
+        assertEquals(SourceChannel.FOREIGN_CARD, usdAlert.sourceChannel)
+
+        // Ordinary friend chat mentioning bank & card tail MUST NOT match
+        val friendChat = engine.parse(
+            notif(SupportedPackages.WECHAT, "张三", "我招行尾号8848刚消费28.50元")
+        )
+        assertTrue("Private chat mentioning bank name must stay Unmatched, got $friendChat", friendChat is ParseOutcome.Unmatched)
+
+        // Group chat with bank name in title MUST NOT match (with or without member count suffix)
+        val groupChatWithCount = engine.parse(
+            notif(SupportedPackages.WECHAT, "招行羊毛交流群(18)", "张三: 刚消费28.50元")
+        )
+        assertTrue("Group chat with bank name must stay Unmatched, got $groupChatWithCount", groupChatWithCount is ParseOutcome.Unmatched)
+
+        val groupChatNoCount = engine.parse(
+            notif(SupportedPackages.WECHAT, "招行卡友群", "尾号8848刚才消费28.50元")
+        )
+        assertTrue("Group chat without count suffix must stay Unmatched, got $groupChatNoCount", groupChatNoCount is ParseOutcome.Unmatched)
+
+        // Private contact named with bank keyword MUST NOT match
+        val bankManagerChat = engine.parse(
+            notif(SupportedPackages.WECHAT, "招商银行客户经理小王", "您尾号8848信用卡消费28.50元")
+        )
+        assertTrue("Personal contact with bank name must stay Unmatched, got $bankManagerChat", bankManagerChat is ParseOutcome.Unmatched)
+
+        // Official-looking title sending conversational text without card-tail or alert template markers MUST NOT match
+        val casualChat = engine.parse(
+            notif(SupportedPackages.WECHAT, "招商银行", "李四: 今天请大家喝咖啡花了28.50元")
+        )
+        assertTrue("Conversational message without alert template must stay Unmatched, got $casualChat", casualChat is ParseOutcome.Unmatched)
+
+        // Exact official bank title mentioning generic "信用卡" + amount without card tail or alert header MUST NOT match
+        val genericCreditCardChat = engine.parse(
+            notif(SupportedPackages.WECHAT, "招商银行", "我用信用卡今天消费了28.50元")
+        )
+        assertTrue(
+            "Casual chat mentioning '信用卡' without card-tail/alert template must stay Unmatched, got $genericCreditCardChat",
+            genericCreditCardChat is ParseOutcome.Unmatched
+        )
+    }
+}

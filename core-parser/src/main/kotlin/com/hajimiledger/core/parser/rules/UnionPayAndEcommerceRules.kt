@@ -1,0 +1,128 @@
+package com.hajimiledger.core.parser.rules
+
+import com.hajimiledger.core.model.CaptureChannel
+import com.hajimiledger.core.model.SourceChannel
+import com.hajimiledger.core.model.TransactionType
+import com.hajimiledger.core.parser.CaptureRule
+import com.hajimiledger.core.parser.MerchantNormalizer
+import com.hajimiledger.core.parser.MoneyTextExtractor
+import com.hajimiledger.core.parser.ParsedTransactionCandidate
+import com.hajimiledger.core.parser.RawCaptureEvent
+import com.hajimiledger.core.parser.SupportedPackages
+
+class UnionPayNotificationRule : CaptureRule {
+    override val ruleId: String = "unionpay_notification_v1"
+    override val priority: Int = 25
+
+    override fun supports(event: RawCaptureEvent): Boolean =
+        event.channel == CaptureChannel.NOTIFICATION && event.packageName == SupportedPackages.UNIONPAY
+
+    override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
+        val combined = "${event.title}\n${event.text}"
+        val type = when {
+            combined.contains("退款") || combined.contains("退货") || combined.contains("撤销") ->
+                TransactionType.REFUND
+            combined.contains("入账") || combined.contains("收款") -> TransactionType.INCOME
+            combined.contains("消费") || combined.contains("支付") || combined.contains("付款") || combined.contains("扣款") ->
+                TransactionType.EXPENSE
+            else -> return null
+        }
+
+        val money = MoneyTextExtractor.extractForeignMoney(combined)
+            ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
+            ?: return null
+        val bankConfirmedCny = if (money.currency.code != "CNY") {
+            MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
+        } else {
+            null
+        }
+
+        val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: Regex("在([^\\s，,。消费]{2,30})消费").find(combined)?.groupValues?.get(1)
+            ?: "云闪付"
+        val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "云闪付" }
+        val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
+
+        return ParsedTransactionCandidate(
+            type = type,
+            originalAmountMinor = money.amountMinor,
+            originalCurrency = money.currency,
+            bankConfirmedBaseMinor = bankConfirmedCny,
+            merchantRaw = rawMerchant,
+            merchantNormalized = normalized,
+            accountHint = RuleExtractHelpers.extractPayMethod(combined) ?: "云闪付",
+            sourceChannel = SourceChannel.UNIONPAY,
+            captureChannel = event.channel,
+            externalTradeNamespace = if (tradeNo != null) SourceChannel.UNIONPAY.name else null,
+            externalTradeNo = tradeNo,
+            sourceInstanceKey = event.sourceInstanceKey,
+            occurredAtEpochMs = event.occurredAtEpochMs,
+            matchedRuleId = ruleId
+        )
+    }
+}
+
+class EcommerceNotificationRule : CaptureRule {
+    override val ruleId: String = "ecommerce_notification_v1"
+    override val priority: Int = 30
+
+    override fun supports(event: RawCaptureEvent): Boolean {
+        if (event.channel != CaptureChannel.NOTIFICATION) return false
+        return resolveChannel(event.packageName) != null
+    }
+
+    override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
+        val sourceChannel = resolveChannel(event.packageName) ?: return null
+        val combined = "${event.title}\n${event.text}"
+        val type = when {
+            combined.contains("退款成功") || combined.contains("退款已到账") || combined.contains("已原路退回") ->
+                TransactionType.REFUND
+            combined.contains("支付成功") || combined.contains("付款成功") ||
+                combined.contains("下单成功") || combined.contains("实付") ||
+                combined.contains("扣款成功") ->
+                TransactionType.EXPENSE
+            else -> return null
+        }
+
+        val money = MoneyTextExtractor.extractPrimaryCnyMoney(combined) ?: return null
+        val defaultMerchant = when (sourceChannel) {
+            SourceChannel.MEITUAN -> "美团"
+            SourceChannel.JD -> "京东"
+            SourceChannel.PDD -> "拼多多"
+            SourceChannel.DOUYIN -> "抖音"
+            else -> "电商消费"
+        }
+
+        val extractedMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: Regex("【([^】]{2,28})】").find(event.text)?.groupValues?.get(1)
+            ?: Regex("您在([^\\s，,。下单]{2,28})(?:下单|购买|消费)").find(combined)?.groupValues?.get(1)
+            ?: defaultMerchant
+
+        val normalized = MerchantNormalizer.normalize(extractedMerchant).ifEmpty { defaultMerchant }
+        val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
+
+        return ParsedTransactionCandidate(
+            type = type,
+            originalAmountMinor = money.amountMinor,
+            originalCurrency = money.currency,
+            merchantRaw = extractedMerchant,
+            merchantNormalized = normalized,
+            accountHint = RuleExtractHelpers.extractPayMethod(combined),
+            sourceChannel = sourceChannel,
+            captureChannel = event.channel,
+            externalTradeNamespace = if (tradeNo != null) sourceChannel.name else null,
+            externalTradeNo = tradeNo,
+            sourceInstanceKey = event.sourceInstanceKey,
+            occurredAtEpochMs = event.occurredAtEpochMs,
+            matchedRuleId = "${ruleId}_${sourceChannel.name.lowercase()}"
+        )
+    }
+
+    private fun resolveChannel(packageName: String): SourceChannel? = when {
+        packageName in SupportedPackages.MEITUAN_PACKAGES -> SourceChannel.MEITUAN
+        packageName == SupportedPackages.JD -> SourceChannel.JD
+        packageName == SupportedPackages.PDD -> SourceChannel.PDD
+        packageName in SupportedPackages.DOUYIN_PACKAGES -> SourceChannel.DOUYIN
+        else -> null
+    }
+}

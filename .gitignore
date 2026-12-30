@@ -1,0 +1,27 @@
+# Gradle & Build
+.gradle/
+build/
+*/build/
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+
+# Local machine config
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS & Temp
+.DS_Store
+Thumbs.db
+*.log
+*.hprof
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Local design/review records (kept locally, excluded from GitHub)
+docs/
