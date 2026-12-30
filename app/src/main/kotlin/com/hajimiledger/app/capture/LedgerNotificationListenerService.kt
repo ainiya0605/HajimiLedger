@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 
 class LedgerNotificationListenerService : NotificationListenerService() {
 
@@ -103,17 +104,43 @@ class LedgerNotificationListenerService : NotificationListenerService() {
 
             if (title.isEmpty() && fullText.isEmpty()) return null
 
-            val occurredAt = if (sbn.postTime > 0L) sbn.postTime else System.currentTimeMillis()
-            val instanceKey = "notif:${sbn.key}@${sbn.postTime}"
+            val postTime = if (sbn.postTime > 0L) sbn.postTime else System.currentTimeMillis()
+            val notifWhen = notification.`when`
+            // When Android/OEMs fold or re-post an existing notification, sbn.postTime refreshes to
+            // "now" while notification.when preserves the original event timestamp. Combining sbn.key,
+            // stable timestamp, and content SHA-256 prefix prevents old refund notifications from
+            // re-entering the ledger as new transactions while keeping distinct updates intact.
+            val maxAllowedWhen = if (postTime > Long.MAX_VALUE - WHEN_FUTURE_TOLERANCE_MS) {
+                Long.MAX_VALUE
+            } else {
+                postTime + WHEN_FUTURE_TOLERANCE_MS
+            }
+            val stableTimestamp = if (notifWhen in 1L..maxAllowedWhen) notifWhen else postTime
+            val contentDigest = sha256Prefix16("$title\u0000$fullText")
+            val instanceKey = "notif:${sbn.key}@$stableTimestamp#$contentDigest"
 
             return RawCaptureEvent(
                 channel = CaptureChannel.NOTIFICATION,
                 packageName = pkg,
                 title = title,
                 text = fullText,
-                occurredAtEpochMs = occurredAt,
+                occurredAtEpochMs = stableTimestamp,
                 sourceInstanceKey = instanceKey
             )
+        }
+
+        private const val WHEN_FUTURE_TOLERANCE_MS: Long = 60_000L
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+        internal fun sha256Prefix16(input: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+            return buildString(16) {
+                for (idx in 0 until 8) {
+                    val b = digest[idx].toInt() and 0xFF
+                    append(HEX_CHARS[b ushr 4])
+                    append(HEX_CHARS[b and 0x0F])
+                }
+            }
         }
     }
 }

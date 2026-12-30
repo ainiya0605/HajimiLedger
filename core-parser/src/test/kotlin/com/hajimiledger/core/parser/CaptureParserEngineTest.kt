@@ -1066,5 +1066,27 @@ class CaptureParserEngineTest {
         )
         assertEquals(TransactionType.REFUND, dupNodeSingleReceipt.type)
         assertEquals(990L, dupNodeSingleReceipt.originalAmountMinor)
+
+        // Non-terminal refund status notifications MUST be blocked so受理/到账 don't double-book
+        val pendingRefunds = listOf(
+            notif(SupportedPackages.PDD, "交易通知", "退款受理中，金额¥19.90，请等待商家处理"),
+            notif(SupportedPackages.TAOBAO, "淘宝", "您已申请退款，退款金额¥29.00"),
+            notif(SupportedPackages.JD, "京东", "退款处理中，预计1-3个工作日退回¥59.00"),
+            notif(SupportedPackages.PDD, "交易通知", "退款申请已提交，金额¥12.50")
+        )
+        for (sample in pendingRefunds) {
+            val outcome = engine.parse(sample)
+            assertTrue(
+                "Non-terminal refund must be blocked by CaptureFilter, got $outcome for ${sample.text}",
+                outcome is ParseOutcome.IgnoredByFilter
+            )
+        }
+
+        // Terminal refund mentioning prior application MUST still match
+        val completedAfterApply = assertMatched(
+            notif(SupportedPackages.PDD, "交易通知", "您已申请退款，现已退款成功，退款金额¥19.90")
+        )
+        assertEquals(TransactionType.REFUND, completedAfterApply.type)
+        assertEquals(1_990L, completedAfterApply.originalAmountMinor)
     }
 }

@@ -378,6 +378,78 @@ class DedupAndDebouncerTest {
     }
 
     @Test
+    fun `REFUND shares full L3 cross-channel dedup across PDD, WeChat, and Bank SMS`() {
+        val pddRefund = existing(
+            id = 80L,
+            type = TransactionType.REFUND,
+            amountMinor = 3_600L,
+            bookedMinor = 3_600L,
+            merchant = "拼多多",
+            timeMs = t0,
+            sourceType = SourceType.NOTIFICATION,
+            sourceChannel = SourceChannel.PDD,
+            instanceKey = "notif:pdd#80"
+        )
+        val wxRefund = candidate(
+            type = TransactionType.REFUND,
+            amountMinor = 3_600L,
+            merchant = "微信支付",
+            timeMs = t0 + 15_000L,
+            sourceChannel = SourceChannel.WECHAT_PAY,
+            captureChannel = CaptureChannel.NOTIFICATION,
+            instanceKey = "notif:wx#80"
+        )
+        val d1 = DedupDecisionEngine.decide(
+            incoming = wxRefund,
+            incomingAccountId = 1L,
+            incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+            incomingBaseEstimateOrConfirmedMinor = 3_600L,
+            existingRecords = listOf(pddRefund)
+        )
+        assertTrue("Expected PDD REFUND -> WECHAT_PAY REFUND MergeInto, got $d1", d1 is DedupDecision.MergeInto)
+
+        val bankRefund = candidate(
+            type = TransactionType.REFUND,
+            amountMinor = 3_600L,
+            merchant = "财付通",
+            timeMs = t0 + 45_000L,
+            sourceChannel = SourceChannel.BANK_SMS,
+            captureChannel = CaptureChannel.NOTIFICATION,
+            instanceKey = "notif:bank#80"
+        )
+        val d2 = DedupDecisionEngine.decide(
+            incoming = bankRefund,
+            incomingAccountId = 3L,
+            incomingAccountConfidence = AccountMatchConfidence.CARD_TAIL,
+            incomingBaseEstimateOrConfirmedMinor = 3_600L,
+            existingRecords = listOf(pddRefund.copy(sourceType = SourceType.MERGED, sourceChannel = SourceChannel.WECHAT_PAY))
+        )
+        assertTrue("Expected WECHAT_PAY MERGED REFUND -> BANK_SMS REFUND MergeInto, got $d2", d2 is DedupDecision.MergeInto)
+
+        // Same-channel REFUND without tradeNo (e.g. "退款受理" -> "退款到账" within 60s) flags POSSIBLE_DUPLICATE
+        val pddRefundRepeat = candidate(
+            type = TransactionType.REFUND,
+            amountMinor = 3_600L,
+            merchant = "拼多多",
+            timeMs = t0 + 20_000L,
+            sourceChannel = SourceChannel.PDD,
+            captureChannel = CaptureChannel.NOTIFICATION,
+            instanceKey = "notif:pdd#80b"
+        )
+        val d3 = DedupDecisionEngine.decide(
+            incoming = pddRefundRepeat,
+            incomingAccountId = 1L,
+            incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+            incomingBaseEstimateOrConfirmedMinor = 3_600L,
+            existingRecords = listOf(pddRefund)
+        )
+        assertTrue(
+            "Expected same-channel REFUND repeat to flag POSSIBLE_DUPLICATE, got $d3",
+            d3 is DedupDecision.BookNeedsReview && d3.reason == ReviewReason.POSSIBLE_DUPLICATE
+        )
+    }
+
+    @Test
     fun `L3 rejects WeChat vs Alipay, conflicting specific merchants, and flags multi-candidate ambiguity`() {
         val wx = existing(id = 40L, amountMinor = 2000L, bookedMinor = 2000L, merchant = "瑞幸咖啡", sourceChannel = SourceChannel.WECHAT_PAY, instanceKey = "notif:40")
         val ali = candidate(amountMinor = 2000L, merchant = "瑞幸咖啡", sourceChannel = SourceChannel.ALIPAY, instanceKey = "notif:41", timeMs = t0 + 2_000L)

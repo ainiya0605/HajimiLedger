@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本号（Semantic Versioning）规范。
 
+## [0.4.2] - 2026-12-31
+
+### 加固退款通知防重推与非终态退款过滤
+- **通知唯一键结合 `notification.when` 与内容 SHA-256 摘要**：`LedgerNotificationListenerService` 不再仅依赖易刷新的 `sbn.postTime`，折叠/重推旧退款通知（`postTime` 刷新但 `when` 与正文未变）将生成相同 `sourceInstanceKey` 并被 L2 持久拦截，同时保留同 `sbn.key` 下正文变更的正常更新。
+- **拦截非终态退款通知**：`CaptureFilter` 新增 `退款受理中 / 退款处理中 / 退款审核中 / 退款申请已提交 / 已申请退款` 等非终态拦截（若同一条通知同时包含 `退款成功 / 已原路退回 / 退款完成` 等终态词则仍正常放行）。
+- **补充退款跨渠道去重单测**：覆盖通知折叠重推、非终态退款拦截及 `PDD REFUND → WECHAT_PAY REFUND → BANK_SMS REFUND` 的 120s L3 合并链路。
+
 ## [0.4.1] - 2026-12-31
 
 ### 修复拼多多/电商消息中心与历史退款列表误触发反复记账

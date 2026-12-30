@@ -354,7 +354,46 @@ class CaptureServicesAndPermissionsTest {
         assertNotNull(raw)
         assertEquals("微信支付凭证：已支付¥28.50，收款方：瑞幸咖啡", raw!!.text)
         assertTrue(raw.sourceInstanceKey!!.startsWith("notif:"))
-        assertTrue(raw.sourceInstanceKey!!.endsWith("@1767100005000"))
+        assertTrue(raw.sourceInstanceKey!!.contains("@1767100005000#"))
+
+        // Folded/re-posted refund notification: sbn.postTime refreshes while notification.when
+        // and content stay identical -> MUST yield the exact same sourceInstanceKey & timestamp.
+        val originalWhen = 1_767_100_010_000L
+        val firstRefund = buildSbn(
+            pkg = SupportedPackages.PDD,
+            title = "交易通知",
+            shortText = "退款成功：退款金额¥3.60，已原路退回微信零钱",
+            bigText = null,
+            flags = 0,
+            postTime = originalWhen,
+            notifWhen = originalWhen
+        )
+        val foldedRefund = buildSbn(
+            pkg = SupportedPackages.PDD,
+            title = "交易通知",
+            shortText = "退款成功：退款金额¥3.60，已原路退回微信零钱",
+            bigText = null,
+            flags = 0,
+            postTime = originalWhen + 600_000L, // re-posted 10 minutes later
+            notifWhen = originalWhen
+        )
+        val firstRaw = LedgerNotificationListenerService.extractRawEvent(firstRefund, selfPkg)!!
+        val foldedRaw = LedgerNotificationListenerService.extractRawEvent(foldedRefund, selfPkg)!!
+        assertEquals(firstRaw.sourceInstanceKey, foldedRaw.sourceInstanceKey)
+        assertEquals(originalWhen, foldedRaw.occurredAtEpochMs)
+
+        // Different text sharing the same sbn.key and notification.when MUST get a distinct key
+        val updatedRefund = buildSbn(
+            pkg = SupportedPackages.PDD,
+            title = "交易通知",
+            shortText = "退款成功：退款金额¥19.90，已原路退回微信零钱",
+            bigText = null,
+            flags = 0,
+            postTime = originalWhen + 600_000L,
+            notifWhen = originalWhen
+        )
+        val updatedRaw = LedgerNotificationListenerService.extractRawEvent(updatedRefund, selfPkg)!!
+        assertTrue(updatedRaw.sourceInstanceKey != firstRaw.sourceInstanceKey)
     }
 
     @Test
@@ -471,10 +510,12 @@ class CaptureServicesAndPermissionsTest {
         shortText: String,
         bigText: String?,
         flags: Int,
-        postTime: Long
+        postTime: Long,
+        notifWhen: Long = 0L
     ): StatusBarNotification {
         val notif = Notification().apply {
             this.flags = flags
+            this.`when` = notifWhen
             extras = Bundle().apply {
                 putCharSequence(Notification.EXTRA_TITLE, title)
                 putCharSequence(Notification.EXTRA_TEXT, shortText)

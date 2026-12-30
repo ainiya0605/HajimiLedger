@@ -63,6 +63,32 @@ object CaptureFilter {
         Regex("\\bcanceled\\b", RegexOption.IGNORE_CASE)
     )
 
+    private val NON_TERMINAL_REFUND_KEYWORDS: List<String> = listOf(
+        "退款受理中",
+        "退款处理中",
+        "退款审核中",
+        "退款申请中",
+        "退款申请已提交",
+        "已申请退款",
+        "待商家处理退款",
+        "等待商家处理",
+        "退货申请中",
+        "售后处理中",
+        "refund pending",
+        "refund processing"
+    )
+
+    private val TERMINAL_REFUND_KEYWORDS: List<String> = listOf(
+        "退款成功",
+        "退款已到账",
+        "退款完成",
+        "已原路退回",
+        "已退款",
+        "原路退回",
+        "refunded",
+        "refund completed"
+    )
+
     /**
      * Promo terms that must block pure marketing pushes, while NOT blocking real payment receipts
      * that mention a discount/coupon alongside a confirmed payment (e.g. "优惠券抵扣5元，实付¥23.50").
@@ -145,6 +171,11 @@ object CaptureFilter {
             if (match != null) {
                 return "HARD_BLOCK_KEYWORD:${match.value}"
             }
+        }
+
+        val hitPendingRefund = NON_TERMINAL_REFUND_KEYWORDS.firstOrNull { lower.contains(it) }
+        if (hitPendingRefund != null && TERMINAL_REFUND_KEYWORDS.none { lower.contains(it) }) {
+            return "NON_TERMINAL_REFUND:$hitPendingRefund"
         }
 
         val hitPromo = SOFT_PROMO_KEYWORDS.firstOrNull { lower.contains(it) }
