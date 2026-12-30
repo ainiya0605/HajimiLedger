@@ -34,7 +34,9 @@ import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.classify.AccountDescriptor
 import com.hajimiledger.core.parser.classify.AccountMatchConfidence
 import com.hajimiledger.core.parser.classify.AccountMatchResult
+import com.hajimiledger.core.parser.classify.BankCardAutoDiscovery
 import com.hajimiledger.core.parser.classify.CategoryDescriptor
+import com.hajimiledger.core.parser.classify.DiscoveredBankCard
 import com.hajimiledger.core.parser.classify.MerchantRuleKey
 import com.hajimiledger.core.parser.dedup.DedupDecision
 import com.hajimiledger.core.parser.dedup.DedupDecisionEngine
@@ -771,6 +773,18 @@ class LedgerRepository(
         val chosenAccountId = userConfirmation?.accountId ?: accountMatch.accountId
         val chosenCategoryId = userConfirmation?.categoryId ?: categoryId
         val chosenNote = userConfirmation?.note.orEmpty()
+        val discoveredCard = if (userConfirmation?.userModified != true &&
+            accountMatch.confidence.rank < AccountMatchConfidence.PAYMENT_METHOD_KEYWORD.rank
+        ) {
+            BankCardAutoDiscovery.extractCardSpec(
+                accountHint = candidate.accountHint,
+                rawTitle = rawEvent.title,
+                rawContent = rawEvent.text,
+                sourceChannel = candidate.sourceChannel
+            )
+        } else {
+            null
+        }
         val effectiveConfidence = if (userConfirmation?.userModified == true) {
             AccountMatchConfidence.CARD_TAIL
         } else {
@@ -870,7 +884,8 @@ class LedgerRepository(
                     accountMatchConfidence = effectiveConfidence,
                     upgradeMerchantIfBetter = decision.upgradeMerchant,
                     upgradeAccountIfBetter = decision.upgradeAccount,
-                    markUserEdited = userConfirmation?.userModified == true
+                    markUserEdited = userConfirmation?.userModified == true,
+                    discoveredBankCard = discoveredCard
                 )
                 is DedupDecision.BookNeedsReview -> AutoCaptureCommitRequest(
                     type = candidate.type,
@@ -899,7 +914,8 @@ class LedgerRepository(
                     reviewReason = if (userConfirmation?.userModified == true) null else decision.reason,
                     duplicateCandidateOfId = if (userConfirmation?.userModified == true) null else decision.duplicateCandidateOfId,
                     accountMatchConfidence = effectiveConfidence,
-                    markUserEdited = userConfirmation?.userModified == true
+                    markUserEdited = userConfirmation?.userModified == true,
+                    discoveredBankCard = discoveredCard
                 )
                 DedupDecision.BookConfirmed -> AutoCaptureCommitRequest(
                     type = candidate.type,
@@ -925,7 +941,8 @@ class LedgerRepository(
                     externalTradeNo = candidate.externalTradeNo,
                     sourceInstanceKey = candidate.sourceInstanceKey,
                     accountMatchConfidence = effectiveConfidence,
-                    markUserEdited = userConfirmation?.userModified == true
+                    markUserEdited = userConfirmation?.userModified == true,
+                    discoveredBankCard = discoveredCard
                 )
             }
 
@@ -1030,11 +1047,17 @@ class LedgerRepository(
                 }
 
                 // 4. New transaction booking
-                val account = accountDao.findById(request.accountId)
+                val baseAccount = accountDao.findById(request.accountId)
                     ?: throw EntityNotFoundException("Account not found: ${request.accountId}")
-                val accountCurrency = CurrencySpec.of(account.currencyCode)
+                val pendingDiscoveredCard = request.discoveredBankCard
+                    ?.takeIf { !hasExistingAccountForTailLocked(it.cardLast4) }
+                val accountCurrency = if (pendingDiscoveredCard != null) {
+                    CurrencySpec.CNY
+                } else {
+                    CurrencySpec.of(baseAccount.currencyCode)
+                }
                 validateCategoryForType(request.type, request.categoryId)
-                val targetAccount = validateTransferAccounts(request.type, account, request.targetAccountId)
+                val targetAccount = validateTransferAccounts(request.type, baseAccount, request.targetAccountId)
 
                 val monetary = try {
                     resolveMonetaryBooking(
@@ -1077,6 +1100,18 @@ class LedgerRepository(
                     providedTargetAmountMinor = request.targetAmountMinor
                 )
 
+                val autoCreatedAccount = if (pendingDiscoveredCard != null && request.type != TransactionType.TRANSFER) {
+                    createDiscoveredBankAccountLocked(pendingDiscoveredCard, now)
+                } else {
+                    null
+                }
+                val finalAccountId = autoCreatedAccount?.id ?: baseAccount.id
+                val finalAccountConfidence = if (autoCreatedAccount != null) {
+                    AccountMatchConfidence.CARD_TAIL
+                } else {
+                    request.accountMatchConfidence
+                }
+
                 val finalReviewState = if (forceAmbiguousReview ||
                     request.reviewState == ReviewState.NEEDS_REVIEW ||
                     monetary.reviewState == ReviewState.NEEDS_REVIEW
@@ -1100,7 +1135,7 @@ class LedgerRepository(
                         bookedCurrency = MoneyConstants.BASE_CURRENCY_CODE,
                         exchangeRateMicros = monetary.exchangeRateMicros,
                         rateSource = monetary.rateSource.name,
-                        accountId = account.id,
+                        accountId = finalAccountId,
                         accountDeltaMinor = monetary.accountDeltaMinor,
                         targetAccountId = targetAccount?.id,
                         targetAmountMinor = resolvedTargetAmount,
@@ -1115,7 +1150,7 @@ class LedgerRepository(
                         externalTradeNo = request.externalTradeNo,
                         sourceInstanceKey = request.sourceInstanceKey,
                         dedupKey = request.dedupKey,
-                        accountMatchConfidence = request.accountMatchConfidence.name,
+                        accountMatchConfidence = finalAccountConfidence.name,
                         isUserEdited = request.markUserEdited,
                         reviewState = finalReviewState.name,
                         reviewReason = finalReviewReason?.name,
@@ -1525,6 +1560,34 @@ class LedgerRepository(
         captureLogDao.clearAll()
     }
 
+    private suspend fun hasExistingAccountForTailLocked(cardLast4: String): Boolean {
+        val tailPattern = Regex("(?<!\\d)${Regex.escape(cardLast4)}(?!\\d)")
+        return accountDao.findAll().any { acc ->
+            KeywordJsonCodec.decode(acc.matchKeywords).any { kw -> kw.trim() == cardLast4 } ||
+                tailPattern.containsMatchIn(acc.name) && (acc.name.contains("($cardLast4)") || acc.name.contains("（$cardLast4）") || acc.name.trim().endsWith(cardLast4))
+        }
+    }
+
+    private suspend fun createDiscoveredBankAccountLocked(
+        card: DiscoveredBankCard,
+        nowEpochMs: Long
+    ): AccountEntity {
+        val sortOrder = accountDao.countAll() + 1
+        val entity = AccountEntity(
+            name = card.accountName,
+            type = card.accountType.name,
+            currencyCode = CurrencySpec.CNY.code,
+            initialBalanceMinor = 0L,
+            matchKeywords = KeywordJsonCodec.encode(card.matchKeywords),
+            isDefault = false,
+            isArchived = false,
+            sortOrder = sortOrder,
+            createdAtEpochMs = nowEpochMs
+        )
+        val insertedId = accountDao.insert(entity)
+        return entity.copy(id = insertedId)
+    }
+
     private suspend fun handleExistingStrongMatchLocked(
         existing: TransactionEntity,
         request: AutoCaptureCommitRequest,
@@ -1590,7 +1653,18 @@ class LedgerRepository(
             request.markUserEdited ||
                 ((request.upgradeAccountIfBetter || incomingAccountHasHigherConfidence) && incomingAccountHasHigherConfidence)
             )
-        if (shouldSwitchAccount) {
+        val discoveredCardForMerge = request.discoveredBankCard
+        if (!request.markUserEdited &&
+            discoveredCardForMerge != null &&
+            AccountMatchConfidence.CARD_TAIL.rank > existingAccountConfidence.rank &&
+            !hasExistingAccountForTailLocked(discoveredCardForMerge.cardLast4)
+        ) {
+            val createdAcc = createDiscoveredBankAccountLocked(discoveredCardForMerge, nowEpochMs)
+            effectiveAccount = createdAcc
+            effectiveAccountCurrency = CurrencySpec.CNY
+            effectiveAccountConfidence = AccountMatchConfidence.CARD_TAIL
+            switchedAccount = true
+        } else if (shouldSwitchAccount) {
             val candidateAcc = accountDao.findById(request.accountId)
             if (candidateAcc != null) {
                 val candidateCurrency = CurrencySpec.of(candidateAcc.currencyCode)

@@ -98,7 +98,7 @@ fun AccountsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "本地净资产总览（SQL 实时聚合 · CNY）",
+                        text = "本地净资产总览 · CNY",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                     )
@@ -135,16 +135,23 @@ fun AccountsScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showCreateDialog = true }) {
-                    Text("+ 新增账户")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { showCreateDialog = true }) {
+                        Text("+ 新增账户")
+                    }
+                    OutlinedButton(
+                        onClick = onStartTransfer,
+                        enabled = accounts.size >= 2
+                    ) {
+                        Text("发起内部转账")
+                    }
                 }
-                OutlinedButton(
-                    onClick = onStartTransfer,
-                    enabled = accounts.size >= 2
-                ) {
-                    Text("发起内部转账")
-                }
+                Text(
+                    text = "提示：收到带银行名和 4 位卡尾号的付款提醒时，会自动为你建卡归类；也可手动提前添加。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -189,19 +196,22 @@ fun AccountsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(onClick = { calibratingAccount = acc }) {
                             Text("校准余额")
                         }
                         TextButton(onClick = { editingAccount = acc }) {
-                            Text("编辑名称/关键词")
+                            Text("编辑")
                         }
                     }
                 }
             }
         }
 
-        item { Spacer(modifier = Modifier.height(64.dp)) }
+        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 
     if (showCreateDialog) {

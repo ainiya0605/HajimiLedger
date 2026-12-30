@@ -48,6 +48,7 @@
 
 采用语义化版本号 `vMAJOR.MINOR.PATCH`（`app/build.gradle.kts` 中的 `versionName` 与递增 `versionCode`），每个发布版本对应更新 `CHANGELOG.md` 并打 Git Tag。
 
-## 版权说明
+## 版权与致谢
 
-代码部分归作者所有；应用当前图标素材使用前请确认并遵循原作者授权要求。
+- 代码部分归作者（不安分的小黑山羊）所有。
+- 应用图标插画由 **[@hhxk233](https://x.com/hhxk233)** 创作，已获原作者授权用于本项目并标明出处（感谢画师喵～）。

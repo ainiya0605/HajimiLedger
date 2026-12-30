@@ -27,6 +27,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
     suspend fun findAllActive(): List<AccountEntity>
 
+    @Query("SELECT * FROM accounts ORDER BY sortOrder ASC, id ASC")
+    suspend fun findAll(): List<AccountEntity>
+
     @Query("SELECT COUNT(*) FROM accounts")
     suspend fun countAll(): Int
 

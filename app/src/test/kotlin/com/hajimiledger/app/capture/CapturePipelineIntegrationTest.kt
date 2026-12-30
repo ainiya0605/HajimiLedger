@@ -510,6 +510,69 @@ class CapturePipelineIntegrationTest {
         assertEquals(aiCatId, learned!!.categoryId)
     }
 
+    @Test
+    fun `unknown bank card auto-creates account once on commit, upgrades L3 merge, and avoids orphans on missing rate`() = runTest {
+        repository.ensureSeeded()
+        val initialCount = repository.getActiveAccountBalances().size
+        assertEquals(3, initialCount)
+
+        // 1. First WeChat alert on default 微信零钱
+        val wxEvent = RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = SupportedPackages.WECHAT,
+            title = "微信支付",
+            text = "微信支付凭证：已支付¥68.00，收款方：山姆会员商店",
+            occurredAtEpochMs = fakeNowMs,
+            sourceInstanceKey = "notif:wx_autodisc@1"
+        )
+        val res1 = orchestrator.process(wxEvent) as CaptureProcessResult.Committed
+        val booked = res1.commitResult as AutoCommitResult.Booked
+        assertEquals(3, repository.getActiveAccountBalances().size)
+
+        // 2. Bank official WeChat alert arrives 4s later with NEW card tail 6688 -> auto-creates 招行储蓄卡(6688) and upgrades L3!
+        val bankEvent = RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = SupportedPackages.WECHAT,
+            title = "招商银行",
+            text = "交易提醒：您尾号6688储蓄卡消费支出68.00元，商户：财付通",
+            occurredAtEpochMs = fakeNowMs + 4_000L,
+            sourceInstanceKey = "notif:cmb_autodisc@1"
+        )
+        val res2 = orchestrator.process(bankEvent) as CaptureProcessResult.Committed
+        assertTrue(res2.commitResult is AutoCommitResult.Merged)
+        val afterMergeAccounts = repository.getActiveAccountBalances()
+        assertEquals(4, afterMergeAccounts.size)
+        val autoCard = afterMergeAccounts.first { it.name == "招行储蓄卡(6688)" }
+        val mergedTx = repository.getTransactionById(booked.transactionId)!!
+        assertEquals(autoCard.id, mergedTx.accountId)
+
+        // 3. Subsequent charge on SAME card tail 6688 MUST reuse existing card without creating duplicate
+        val secondCharge = RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = SupportedPackages.WECHAT,
+            title = "招商银行",
+            text = "交易提醒：您尾号6688储蓄卡消费支出19.90元，商户：便利店",
+            occurredAtEpochMs = fakeNowMs + 60_000L,
+            sourceInstanceKey = "notif:cmb_autodisc@2"
+        )
+        orchestrator.process(secondCharge)
+        assertEquals(4, repository.getActiveAccountBalances().size)
+
+        // 4. Foreign-currency alert missing local rate on brand-new card tail 7788 MUST NOT leave an orphan card account
+        database.openHelper.writableDatabase.execSQL("DELETE FROM exchange_rates WHERE currencyCode = 'EUR'")
+        val eurMissing = RawCaptureEvent(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = "com.oplus.mms",
+            title = "95555",
+            text = "【招商银行】您尾号7788信用卡在ANTHROPIC *CLAUDE消费EUR18.50。",
+            occurredAtEpochMs = fakeNowMs + 120_000L,
+            sourceInstanceKey = "notif:cmb_eur_orphan@1"
+        )
+        val res4 = orchestrator.process(eurMissing) as CaptureProcessResult.Committed
+        assertTrue(res4.commitResult is AutoCommitResult.PendingUserInput)
+        assertEquals("Missing-rate PendingUserInput MUST NOT auto-create an orphan card account", 4, repository.getActiveAccountBalances().size)
+    }
+
     private class RecordingNotifier : BookingNotifier {
         val bookedEvents = mutableListOf<Pair<TransactionDisplayInfo, Boolean>>()
         val overlayFallbackEvents = mutableListOf<Pair<TransactionDisplayInfo, Boolean>>()

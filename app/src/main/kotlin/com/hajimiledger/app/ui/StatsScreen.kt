@@ -399,7 +399,7 @@ fun StatsScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(64.dp)) }
+        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 

@@ -11,6 +11,7 @@ import com.hajimiledger.core.parser.ParsedTransactionCandidate
 import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.classify.AccountMatchConfidence
 import com.hajimiledger.core.parser.classify.AccountMatchResult
+import com.hajimiledger.core.parser.classify.DiscoveredBankCard
 
 enum class InteractionMode {
     SILENT_AUTO_BOOK,
@@ -114,7 +115,8 @@ data class AutoCaptureCommitRequest(
     val accountMatchConfidence: AccountMatchConfidence = AccountMatchConfidence.FALLBACK_DEFAULT,
     val upgradeMerchantIfBetter: Boolean = false,
     val upgradeAccountIfBetter: Boolean = false,
-    val markUserEdited: Boolean = false
+    val markUserEdited: Boolean = false,
+    val discoveredBankCard: DiscoveredBankCard? = null
 )
 
 sealed interface AutoCommitResult {

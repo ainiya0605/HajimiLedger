@@ -6,6 +6,7 @@ import com.hajimiledger.core.model.SourceChannel
 import com.hajimiledger.core.model.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,6 +136,51 @@ class ClassifierAndAccountMatcherTest {
                 transactionType = TransactionType.EXPENSE,
                 userLearnedRules = emptyMap(),
                 availableCategories = noFallbackCategories
+            )
+        )
+    }
+
+    @Test
+    fun `BankCardAutoDiscovery detects debit and credit cards only when both bank name and 4-digit tail exist`() {
+        val debit = BankCardAutoDiscovery.extractCardSpec(
+            accountHint = "招商银行储蓄卡(8848)",
+            rawTitle = "微信支付",
+            rawContent = "支付方式：招商银行储蓄卡(8848)",
+            sourceChannel = SourceChannel.WECHAT_PAY
+        )
+        assertNotNull(debit)
+        assertEquals(AccountType.DEBIT_CARD, debit!!.accountType)
+        assertEquals("8848", debit.cardLast4)
+        assertEquals("招行储蓄卡(8848)", debit.accountName)
+        assertTrue(debit.matchKeywords.containsAll(listOf("8848", "招行", "招商银行")))
+
+        val credit = BankCardAutoDiscovery.extractCardSpec(
+            accountHint = "掌上生活(1234)",
+            rawTitle = "掌上生活",
+            rawContent = "您尾号1234信用卡在OPENAI消费USD20.00",
+            sourceChannel = SourceChannel.FOREIGN_CARD
+        )
+        assertNotNull(credit)
+        assertEquals(AccountType.CREDIT_CARD, credit!!.accountType)
+        assertEquals("1234", credit.cardLast4)
+        assertEquals("招行信用卡(1234)", credit.accountName)
+
+        // Missing card tail MUST return null (never create vague bank-only accounts)
+        assertNull(
+            BankCardAutoDiscovery.extractCardSpec(
+                accountHint = "招商银行",
+                rawTitle = "招商银行",
+                rawContent = "交易提醒：支出25.00元",
+                sourceChannel = SourceChannel.BANK_APP
+            )
+        )
+        // Missing bank name MUST return null
+        assertNull(
+            BankCardAutoDiscovery.extractCardSpec(
+                accountHint = "9999",
+                rawTitle = "支付通知",
+                rawContent = "尾号9999卡支出25.00元",
+                sourceChannel = SourceChannel.BANK_SMS
             )
         )
     }
