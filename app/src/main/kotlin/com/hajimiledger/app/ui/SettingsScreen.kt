@@ -736,14 +736,8 @@ private fun SettingsOverviewContent(
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
                     val vName = pkgInfo.versionName ?: "0.2.2"
-                    val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        pkgInfo.longVersionCode
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pkgInfo.versionCode.toLong()
-                    }
-                    "v$vName ($vCode)"
-                }.getOrDefault("v0.2.2")
+                    "基米记米 v$vName"
+                }.getOrDefault("基米记米 v0.2.2")
             }
             Column(
                 modifier = Modifier
