@@ -196,14 +196,16 @@ private fun SettingsOverviewContent(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val savedPath = runCatching {
-                CustomBackgroundStorage.importFromUri(context, uri, prefs.customBackgroundPath)
-            }.getOrNull()
-            if (savedPath != null) {
+            val result = CustomBackgroundStorage.importFromUriDetailed(
+                context = context,
+                sourceUri = uri,
+                previousPath = prefs.customBackgroundPath
+            )
+            result.onSuccess { savedPath ->
                 preferencesStore.setCustomBackgroundPath(savedPath)
                 onShowMessage("已应用本地自定义背景图（仅保存在本机）")
-            } else {
-                onShowMessage("读取图片失败，请选择常见 JPG/PNG/WebP 图片")
+            }.onFailure { err ->
+                onShowMessage(err.message ?: "读取图片失败，请选择常见 JPG/PNG/WebP 图片")
             }
         }
     }

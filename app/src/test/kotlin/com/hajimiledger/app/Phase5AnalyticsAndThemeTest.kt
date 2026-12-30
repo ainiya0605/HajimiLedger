@@ -110,6 +110,48 @@ class Phase5AnalyticsAndThemeTest {
         assertEquals(1, CustomBackgroundStorage.computeInSampleSize(1080, 1920, 1920))
         assertEquals(2, CustomBackgroundStorage.computeInSampleSize(4000, 3000, 1920))
         assertEquals(4, CustomBackgroundStorage.computeInSampleSize(8192, 6144, 1920))
+
+        assertEquals(1080 to 1920, CustomBackgroundStorage.computeTargetSize(1080, 1920, 1920))
+        assertEquals(1920 to 1440, CustomBackgroundStorage.computeTargetSize(4000, 3000, 1920))
+    }
+
+    @Test
+    fun `CustomBackgroundStorage importFromUriDetailed handles empty, missing, and valid image URIs cleanly`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val emptyFile = File(tempFolder.root, "empty.jpg").apply {
+            writeBytes(ByteArray(0))
+        }
+        val emptyRes = CustomBackgroundStorage.importFromUriDetailed(
+            context = context,
+            sourceUri = android.net.Uri.fromFile(emptyFile),
+            previousPath = null
+        )
+        assertTrue(emptyRes.isFailure)
+
+        val missingRes = CustomBackgroundStorage.importFromUriDetailed(
+            context = context,
+            sourceUri = android.net.Uri.fromFile(File(tempFolder.root, "does_not_exist.jpg")),
+            previousPath = null
+        )
+        assertTrue(missingRes.isFailure)
+        assertTrue(missingRes.exceptionOrNull()?.message?.isNotBlank() == true)
+
+        val validPng = File(tempFolder.root, "sample.png").apply {
+            val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+            outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val okRes = CustomBackgroundStorage.importFromUriDetailed(
+            context = context,
+            sourceUri = android.net.Uri.fromFile(validPng),
+            previousPath = null
+        )
+        assertTrue(okRes.isSuccess)
+        val savedFile = File(okRes.getOrThrow())
+        assertTrue(savedFile.exists() && savedFile.length() > 0L)
+        CustomBackgroundStorage.clearCustomBackground(context, savedFile.absolutePath)
+        assertFalse(savedFile.exists())
     }
 
     @Test

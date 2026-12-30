@@ -2,6 +2,11 @@
 
 本项目遵循语义化版本号（Semantic Versioning）规范。
 
+## [0.2.1] - 2026-12-30
+
+### 问题修复
+- **修复自定义背景图读取失败（一加 / ColorOS / Android 15）**：改为单次读取图片流至应用私有缓存文件后再解码（避免部分相册 URI 二次打开失败），并在 Android 9+ 优先使用 `ImageDecoder`（`ALLOCATOR_SOFTWARE`）原生支持 `JPG / PNG / WebP / HEIC / HEIF / AVIF` 与自动 EXIF 方向校正，透明 PNG/WebP 自动铺白底保存，异常时在提示中展示具体原因。
+
 ## [0.2.0] - 2026-12-30
 
 ### UI 全面重塑与核心功能增强
