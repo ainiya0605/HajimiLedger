@@ -259,18 +259,21 @@ class V02FeaturesTest {
             val store = AppPreferencesStore(ds)
             val initial = store.preferencesFlow.first()
             assertFalse(initial.allowScreenshot)
+            assertTrue(initial.hideInRecents)
             assertFalse(initial.appLockEnabled)
 
             store.setBankDiscoveryTipDismissed(true)
             store.setAppLockEnabled(true)
             store.setAppLockTimeoutMinutes(5)
             store.setAllowScreenshot(true)
+            store.setHideInRecents(false)
 
             val prefs = store.preferencesFlow.first()
             assertTrue(prefs.bankDiscoveryTipDismissed)
             assertTrue(prefs.appLockEnabled)
             assertEquals(5, prefs.appLockTimeoutMinutes)
             assertTrue(prefs.allowScreenshot)
+            assertFalse(prefs.hideInRecents)
         } finally {
             scope.cancel()
         }

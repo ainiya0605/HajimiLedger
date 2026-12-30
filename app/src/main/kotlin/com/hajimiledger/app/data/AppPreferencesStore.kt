@@ -44,7 +44,8 @@ class AppPreferencesStore(
             screenshotTipDismissed = prefs[KEY_SCREENSHOT_TIP_DISMISSED] ?: false,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
             appLockTimeoutMinutes = lockTimeout,
-            allowScreenshot = prefs[KEY_ALLOW_SCREENSHOT] ?: false
+            allowScreenshot = prefs[KEY_ALLOW_SCREENSHOT] ?: false,
+            hideInRecents = prefs[KEY_HIDE_IN_RECENTS] ?: true
         )
     }
 
@@ -92,6 +93,10 @@ class AppPreferencesStore(
         dataStore.edit { it[KEY_ALLOW_SCREENSHOT] = allow }
     }
 
+    suspend fun setHideInRecents(hide: Boolean) {
+        dataStore.edit { it[KEY_HIDE_IN_RECENTS] = hide }
+    }
+
     companion object {
         private val KEY_AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
         private val KEY_INTERACTION_MODE = stringPreferencesKey("interaction_mode")
@@ -103,5 +108,6 @@ class AppPreferencesStore(
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_APP_LOCK_TIMEOUT_MINUTES = intPreferencesKey("app_lock_timeout_minutes")
         private val KEY_ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")
+        private val KEY_HIDE_IN_RECENTS = booleanPreferencesKey("hide_in_recents")
     }
 }

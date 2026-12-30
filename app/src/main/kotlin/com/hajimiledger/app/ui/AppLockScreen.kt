@@ -1,6 +1,8 @@
 package com.hajimiledger.app.ui
 
 import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,27 +33,45 @@ import com.hajimiledger.app.ui.theme.HajimiIcons
 
 @Composable
 fun AppLockScreen(
-    onUnlocked: () -> Unit
+    onLaunchingSystemUnlock: () -> Unit,
+    onSystemUnlockFinished: (succeeded: Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    var errorText by remember { mutableStateOf<String?>(null) }
-    val biometricAvailable = remember(context) { AppLockManager.isBiometricAvailable(context) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var autoTriggered by remember { mutableStateOf(false) }
 
-    val triggerPrompt: () -> Unit = {
-        errorText = null
-        if (!biometricAvailable || context !is Activity) {
-            onUnlocked()
+    val unlockLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            onSystemUnlockFinished(true)
         } else {
-            AppLockManager.promptBiometric(
-                activity = context,
-                onSuccess = onUnlocked,
-                onError = { msg -> errorText = msg }
-            )
+            statusText = "验证未完成，请点击下方按钮重新解锁"
+            onSystemUnlockFinished(false)
+        }
+    }
+
+    val launchUnlock: () -> Unit = {
+        statusText = null
+        val intent = AppLockManager.createUnlockIntent(context)
+        if (intent == null) {
+            onSystemUnlockFinished(true)
+        } else {
+            onLaunchingSystemUnlock()
+            runCatching {
+                unlockLauncher.launch(intent)
+            }.onFailure { err ->
+                statusText = err.message ?: "无法调起系统解锁界面，请重试"
+                onSystemUnlockFinished(false)
+            }
         }
     }
 
     LaunchedEffect(Unit) {
-        triggerPrompt()
+        if (!autoTriggered) {
+            autoTriggered = true
+            launchUnlock()
+        }
     }
 
     Column(
@@ -84,21 +104,21 @@ fun AppLockScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "验证指纹、面容或系统锁屏后自动进入",
+                    text = "将调用手机系统锁屏方式（指纹 / 面容 / 密码）验证身份",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                errorText?.let { err ->
+                statusText?.let { msg ->
                     Text(
-                        text = err,
+                        text = msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
 
                 Button(
-                    onClick = triggerPrompt,
+                    onClick = launchUnlock,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)

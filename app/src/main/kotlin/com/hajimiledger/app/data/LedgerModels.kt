@@ -39,7 +39,8 @@ data class AppPreferences(
     val screenshotTipDismissed: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMinutes: Int = 0,
-    val allowScreenshot: Boolean = false
+    val allowScreenshot: Boolean = false,
+    val hideInRecents: Boolean = true
 ) {
     companion object {
         const val MIN_FLOATING_COUNTDOWN_SECONDS: Int = 3

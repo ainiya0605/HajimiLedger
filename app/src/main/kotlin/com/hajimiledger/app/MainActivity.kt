@@ -9,6 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -38,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -76,8 +81,11 @@ class MainActivity : ComponentActivity() {
 
     private var lastStoppedAtMs: Long = 0L
     private var initialLockEvaluated: Boolean = false
+    private var awaitingSystemUnlock: Boolean = false
     private var showScreenshotPrompt by mutableStateOf(false)
+    private var showRecentsPrivacyCover by mutableStateOf(false)
     private var currentAllowScreenshot: Boolean = false
+    private var currentHideInRecents: Boolean = true
 
     private val screenCaptureCallback: Any? by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -107,7 +115,7 @@ class MainActivity : ComponentActivity() {
             var isLocked by remember { mutableStateOf(false) }
 
             val lockActive = prefs.appLockEnabled && remember(this@MainActivity) {
-                AppLockManager.isBiometricAvailable(this@MainActivity)
+                AppLockManager.isDeviceLockAvailable(this@MainActivity)
             }
 
             // Initial cold-start lock check once preferences emit an enabled lock
@@ -121,9 +129,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Default disallow screenshots & protect recents preview until user opts in via Settings
-            LaunchedEffect(prefs.allowScreenshot) {
+            // Independent screenshot flag (FLAG_SECURE blocks screenshots while active).
+            // When allowScreenshot == true && hideInRecents == true, foreground screenshots work
+            // freely and onPause()/onResume() swaps in a solid privacy cover for Recents.
+            LaunchedEffect(prefs.allowScreenshot, prefs.hideInRecents) {
                 currentAllowScreenshot = prefs.allowScreenshot
+                currentHideInRecents = prefs.hideInRecents
                 if (prefs.allowScreenshot) {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
@@ -131,15 +142,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Background timeout lock tracking
+            // Background timeout lock tracking (never re-locks while returning from system unlock!)
             DisposableEffect(lifecycleOwner, lockActive, prefs.appLockTimeoutMinutes) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_STOP -> {
-                            lastStoppedAtMs = System.currentTimeMillis()
+                            if (!awaitingSystemUnlock) {
+                                lastStoppedAtMs = System.currentTimeMillis()
+                            }
                         }
                         Lifecycle.Event.ON_START -> {
-                            if (lockActive && lastStoppedAtMs > 0L) {
+                            if (lockActive && !awaitingSystemUnlock && lastStoppedAtMs > 0L) {
                                 val elapsedMs = System.currentTimeMillis() - lastStoppedAtMs
                                 val timeoutMs = prefs.appLockTimeoutMinutes * 60_000L
                                 if (elapsedMs >= timeoutMs) {
@@ -171,11 +184,19 @@ class MainActivity : ComponentActivity() {
                 themeStyle = prefs.themeStyle,
                 useDynamicColor = prefs.useDynamicColor
             ) {
-                if (lockActive && isLocked) {
-                    AppLockScreen(
-                        onUnlocked = { isLocked = false }
-                    )
-                } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (lockActive && isLocked) {
+                        AppLockScreen(
+                            onLaunchingSystemUnlock = { awaitingSystemUnlock = true },
+                            onSystemUnlockFinished = { succeeded ->
+                                awaitingSystemUnlock = false
+                                if (succeeded) {
+                                    lastStoppedAtMs = 0L
+                                    isLocked = false
+                                }
+                            }
+                        )
+                    } else {
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = MaterialTheme.colorScheme.background,
@@ -395,8 +416,55 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    }
+
+                    if (showRecentsPrivacyCover && currentHideInRecents && !awaitingSystemUnlock) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = HajimiIcons.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "基米记米",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "多任务界面隐私保护中",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    override fun onPause() {
+        if (currentHideInRecents && !awaitingSystemUnlock) {
+            showRecentsPrivacyCover = true
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showRecentsPrivacyCover = false
+        if (currentAllowScreenshot) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 

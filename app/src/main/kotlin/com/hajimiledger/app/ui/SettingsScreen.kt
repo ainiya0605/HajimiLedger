@@ -174,7 +174,7 @@ private fun SettingsOverviewContent(
     val scope = rememberCoroutineScope()
     val hajimiColors = LocalHajimiColors.current
     val prefs by preferencesStore.preferencesFlow.collectAsState(initial = AppPreferences())
-    val biometricAvailable = remember(context) { AppLockManager.isBiometricAvailable(context) }
+    val deviceLockAvailable = remember(context) { AppLockManager.isDeviceLockAvailable(context) }
 
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
 
@@ -448,7 +448,7 @@ private fun SettingsOverviewContent(
             }
         }
 
-        // Privacy & Biometric App Lock (default disallow screenshot; no local PIN to forget)
+        // Privacy & System Screen-Unlock App Lock (independent screenshot & recents switches)
         item {
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
@@ -466,9 +466,9 @@ private fun SettingsOverviewContent(
                             Text("允许截图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 text = if (prefs.allowScreenshot) {
-                                    "已允许截屏与多任务界面预览"
+                                    "已允许在账本页面内截屏（系统解锁弹窗仍由系统保护）"
                                 } else {
-                                    "默认关闭，防止账本内容被截屏或泄露"
+                                    "默认关闭，防止账本内容被截屏"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -490,27 +490,54 @@ private fun SettingsOverviewContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("指纹 / 面容应用锁", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("多任务界面隐藏内容", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                text = if (biometricAvailable) {
-                                    "验证通过后直接进入，失败可改用手机锁屏密码"
+                                text = if (prefs.allowScreenshot) {
+                                    "独立生效：切到后台时覆盖隐私画面，不影响页内截图"
                                 } else {
-                                    "请先在系统设置中录入指纹、面容或锁屏密码"
+                                    "已随防截屏保护自动隐藏；开启「允许截图」后可独立控制"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = prefs.appLockEnabled && biometricAvailable,
-                            enabled = biometricAvailable || prefs.appLockEnabled,
+                            checked = prefs.hideInRecents,
+                            onCheckedChange = { hide ->
+                                scope.launch { preferencesStore.setHideInRecents(hide) }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("应用锁", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (deviceLockAvailable) {
+                                    "跟随手机系统解锁方式（指纹 / 面容 / 锁屏密码）"
+                                } else {
+                                    "请先在手机系统设置中开启锁屏密码或指纹/面容"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = prefs.appLockEnabled && deviceLockAvailable,
+                            enabled = deviceLockAvailable || prefs.appLockEnabled,
                             onCheckedChange = { wantEnable ->
                                 scope.launch { preferencesStore.setAppLockEnabled(wantEnable) }
                             }
                         )
                     }
 
-                    if (prefs.appLockEnabled && biometricAvailable) {
+                    if (prefs.appLockEnabled && deviceLockAvailable) {
                         Text("自动锁定时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(0 to "每次打开", 1 to "1 分钟", 5 to "5 分钟", 15 to "15 分钟").forEach { (mins, label) ->
@@ -581,9 +608,9 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.4"
+                    val vName = pkgInfo.versionName ?: "0.2.5"
                     "基米记米 v$vName"
-                }.getOrDefault("基米记米 v0.2.4")
+                }.getOrDefault("基米记米 v0.2.5")
             }
             Column(
                 modifier = Modifier
