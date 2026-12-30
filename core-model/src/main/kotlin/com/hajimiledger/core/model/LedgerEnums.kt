@@ -48,6 +48,8 @@ enum class SourceChannel {
     JD,
     PDD,
     DOUYIN,
+    TAOBAO,
+    ECOMMERCE,
     FOREIGN_CARD,
     MANUAL
 }

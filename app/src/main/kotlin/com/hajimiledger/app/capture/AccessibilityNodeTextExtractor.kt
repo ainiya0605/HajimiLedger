@@ -21,17 +21,28 @@ object AccessibilityNodeTextExtractor {
         "退款成功",
         "已收钱",
         "已付款",
-        "到账成功"
+        "到账成功",
+        "转账成功",
+        "已转账",
+        "已发起转账",
+        "等待朋友确认收款",
+        "待朋友收款",
+        "等待对方收款",
+        "已转给",
+        "交易成功"
     )
 
     private val NON_HEADER_CONDITIONAL_PHRASES: List<String> = listOf(
         "支付成功后",
         "付款成功后",
         "收款成功后",
+        "转账成功后",
         "支付成功可",
         "付款成功可",
+        "转账成功可",
         "支付成功即",
-        "付款成功即"
+        "付款成功即",
+        "转账成功即"
     )
 
     fun extractPaymentScreenText(root: AccessibilityNodeInfo?): String? {

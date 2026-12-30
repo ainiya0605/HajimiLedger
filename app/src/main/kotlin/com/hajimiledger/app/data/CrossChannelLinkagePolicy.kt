@@ -26,7 +26,14 @@ object CrossChannelLinkagePolicy {
             add(a to b)
             add(b to a)
         }
-        val ecommerce = listOf(SourceChannel.MEITUAN, SourceChannel.JD, SourceChannel.PDD, SourceChannel.DOUYIN)
+        val ecommerce = listOf(
+            SourceChannel.MEITUAN,
+            SourceChannel.JD,
+            SourceChannel.PDD,
+            SourceChannel.DOUYIN,
+            SourceChannel.TAOBAO,
+            SourceChannel.ECOMMERCE
+        )
         val bankAndForeign = listOf(SourceChannel.BANK_SMS, SourceChannel.BANK_APP, SourceChannel.FOREIGN_CARD)
 
         for (b in bankAndForeign) {

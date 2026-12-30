@@ -20,7 +20,7 @@ internal object RuleExtractHelpers {
     )
 
     private val MERCHANT_LABEL_REGEX = Regex(
-        "(?:收款方|商户全称|商户名称|商户|商品|付款给)\\s*[:：]?\\s*([^\\n，,。；;¥￥$]{2,40})"
+        "(?:收款方|收款人|收款账户|对方账户|对方|商户全称|商户名称|商户|商品|付款给|转账给|转给)\\s*[:：]?\\s*([^\\n，,。；;¥￥$]{2,40})"
     )
 
     fun extractTradeNo(text: String): String? =
@@ -48,16 +48,21 @@ internal object RuleExtractHelpers {
 
     private val COMMON_UI_IGNORE_TOKENS: Set<String> = setOf(
         "支付成功", "付款成功", "收款成功", "退款成功", "交易成功", "到账成功",
+        "转账成功", "已转账", "已发起转账", "等待朋友确认收款", "待朋友收款", "等待对方收款",
         "已支付", "已付款", "已退款", "已完成", "完成", "确定", "取消", "关闭",
         "返回", "我知道了", "好的", "开启", "立即开启", "暂不开启", "去开启",
         "立即使用", "去使用", "查看", "查看详情", "查看账单", "账单详情", "订单详情",
         "去查看", "领取", "立即领取", "分享", "评价", "立即评价", "客服", "更多",
         "推荐", "广告", "免密支付", "支付宝", "微信支付", "微信", "商家", "商品",
-        "付款方式", "支付方式", "扣款方式", "订单", "账单", "券", "红包", "待使用"
+        "付款方式", "支付方式", "扣款方式", "订单", "账单", "券", "红包", "待使用",
+        "转账金额", "转账说明", "对方已收款", "朋友已收款", "确认收款", "提醒对方收款",
+        "收款人", "收款账户", "微信转账"
     )
 
     private val UI_NOISE_SUBSTRINGS: List<String> = listOf(
         "支付成功", "付款成功", "收款成功", "退款成功", "交易成功", "到账成功",
+        "转账成功", "已转账", "已发起转账", "等待朋友确认收款", "待朋友收款", "等待对方收款",
+        "转账金额", "转账说明", "对方已收款", "朋友已收款", "确认收款", "提醒对方收款",
         "已支付", "已付款", "已退款", "付款方式", "支付方式", "扣款方式", "扣款账户",
         "交易单号", "订单号", "订单编号", "流水号", "商户单号", "交易时间", "付款时间",
         "免密", "优惠", "折扣", "立减", "红包", "卡券", "代金券", "团购券", "已抵扣",
@@ -98,7 +103,11 @@ class WeChatAccessibilityRule : CaptureRule {
         val type = when {
             combined.contains("退款成功") || combined.contains("已退回") -> TransactionType.REFUND
             combined.contains("收款成功") || combined.contains("已收钱") -> TransactionType.INCOME
-            combined.contains("支付成功") || combined.contains("付款成功") -> TransactionType.EXPENSE
+            combined.contains("支付成功") || combined.contains("付款成功") ||
+                combined.contains("转账成功") || combined.contains("已发起转账") ||
+                combined.contains("已转账") || combined.contains("等待朋友确认收款") ||
+                combined.contains("待朋友收款") || combined.contains("交易成功") ||
+                Regex("你?已向[^\\s，,。]{1,20}转账").containsMatchIn(combined) -> TransactionType.EXPENSE
             else -> return null
         }
 
@@ -114,6 +123,7 @@ class WeChatAccessibilityRule : CaptureRule {
         }
 
         val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: Regex("你?已(?:成功)?向([^\\s，,。转账付款]{1,24})转账").find(combined)?.groupValues?.get(1)
             ?: RuleExtractHelpers.extractSafeReceiptMerchant(event.text)
             ?: "微信支付"
         val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "微信支付" }
@@ -143,7 +153,7 @@ class WeChatNotificationRule : CaptureRule {
     override val priority: Int = 20
 
     private val OFFICIAL_WECHAT_PAY_CUE = Regex(
-        "微信支付|微信收款助手|微信支付凭证|已支付|付款成功|支付成功|收款到账|二维码收款|已收款|退款成功|原路退回|已退回"
+        "微信支付|微信收款助手|微信支付凭证|微信转账凭证|已支付|付款成功|支付成功|收款到账|二维码收款|已收款|退款成功|原路退回|已退回|转账成功|已发起转账|已转账|等待朋友确认收款|待朋友收款|你已向[^\\n，,。]{1,20}转账"
     )
 
     override fun supports(event: RawCaptureEvent): Boolean =
@@ -166,9 +176,14 @@ class WeChatNotificationRule : CaptureRule {
             combined.contains("收款到账") || combined.contains("二维码收款") ||
                 combined.contains("已收款") || combined.contains("收款成功") ->
                 TransactionType.INCOME
-            combined.contains("微信支付凭证") || combined.contains("已支付") ||
-                combined.contains("付款成功") || combined.contains("支付成功") ||
-                combined.contains("扣款") || combined.contains("付款") ->
+            combined.contains("微信支付凭证") || combined.contains("微信转账凭证") ||
+                combined.contains("已支付") || combined.contains("付款成功") ||
+                combined.contains("支付成功") || combined.contains("扣款") ||
+                combined.contains("付款") || combined.contains("转账成功") ||
+                combined.contains("已发起转账") || combined.contains("已转账") ||
+                combined.contains("等待朋友确认收款") || combined.contains("待朋友收款") ||
+                Regex("你?已(?:成功)?向[^\\s，,。]{1,20}转账").containsMatchIn(combined) ||
+                (combined.contains("微信支付") && combined.contains("转账")) ->
                 TransactionType.EXPENSE
             else -> return null
         }
@@ -184,6 +199,7 @@ class WeChatNotificationRule : CaptureRule {
         }
 
         val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
+            ?: Regex("你?已(?:成功)?向([^\\s，,。转账付款]{1,24})转账").find(combined)?.groupValues?.get(1)
             ?: Regex("(?:付款给|向)\\s*([^\\s，,。¥￥]{2,30})").find(combined)?.groupValues?.get(1)
             ?: "微信支付"
         val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "微信支付" }

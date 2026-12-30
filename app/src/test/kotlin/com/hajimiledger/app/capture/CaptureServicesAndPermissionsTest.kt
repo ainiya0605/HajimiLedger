@@ -203,6 +203,20 @@ class CaptureServicesAndPermissionsTest {
         }
         Shadows.shadowOf(promoRoot).addChild(promoMsg)
         assertNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(promoRoot))
+
+        // Outgoing transfer completion screen MUST be extracted
+        val transferRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = true }
+        val transferHeader = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "等待朋友确认收款"
+        }
+        val transferAmt = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "¥50.00"
+        }
+        Shadows.shadowOf(transferRoot).addChild(transferHeader)
+        Shadows.shadowOf(transferRoot).addChild(transferAmt)
+        assertNotNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(transferRoot))
     }
 
     @Test

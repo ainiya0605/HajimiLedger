@@ -65,7 +65,14 @@ object DedupDecisionEngine {
             add(a to b)
             add(b to a)
         }
-        val ecommerce = listOf(SourceChannel.MEITUAN, SourceChannel.JD, SourceChannel.PDD, SourceChannel.DOUYIN)
+        val ecommerce = listOf(
+            SourceChannel.MEITUAN,
+            SourceChannel.JD,
+            SourceChannel.PDD,
+            SourceChannel.DOUYIN,
+            SourceChannel.TAOBAO,
+            SourceChannel.ECOMMERCE
+        )
         val bankAndForeign = listOf(SourceChannel.BANK_SMS, SourceChannel.BANK_APP, SourceChannel.FOREIGN_CARD)
 
         for (b in bankAndForeign) {
@@ -303,7 +310,8 @@ object DedupDecisionEngine {
     }
 
     private fun channelMerchantRank(sourceChannel: SourceChannel): Int = when (sourceChannel) {
-        SourceChannel.MEITUAN, SourceChannel.JD, SourceChannel.PDD, SourceChannel.DOUYIN -> 3
+        SourceChannel.MEITUAN, SourceChannel.JD, SourceChannel.PDD, SourceChannel.DOUYIN,
+        SourceChannel.TAOBAO, SourceChannel.ECOMMERCE -> 3
         SourceChannel.WECHAT_PAY, SourceChannel.ALIPAY, SourceChannel.UNIONPAY -> 2
         SourceChannel.BANK_APP, SourceChannel.BANK_SMS, SourceChannel.FOREIGN_CARD -> 1
         SourceChannel.MANUAL -> 5

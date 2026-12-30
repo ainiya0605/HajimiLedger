@@ -31,6 +31,16 @@ object SupportedPackages {
     )
     const val JD: String = "com.jingdong.app.mall"
     const val PDD: String = "com.xunmeng.pinduoduo"
+    const val TAOBAO: String = "com.taobao.taobao"
+    const val TMALL: String = "com.tmall.wireless"
+    const val XIANYU: String = "com.taobao.idlefish"
+    const val ELEME: String = "me.ele"
+    const val DIANPING: String = "com.dianping.v1"
+    const val DEWU: String = "com.shizhuang.duapp"
+    const val XIAOHONGSHU: String = "com.xingin.xhs"
+    const val VIPSHOP: String = "com.achievo.vipshop"
+    val TAOBAO_PACKAGES: Set<String> = setOf(TAOBAO, TMALL, XIANYU)
+    val OTHER_ECOMMERCE_PACKAGES: Set<String> = setOf(ELEME, DIANPING, DEWU, XIAOHONGSHU, VIPSHOP)
     val DOUYIN_PACKAGES: Set<String> = setOf(
         "com.ss.android.ugc.aweme",
         "com.ss.android.ugc.aweme.lite"
@@ -100,6 +110,8 @@ object SupportedPackages {
         add(JD)
         addAll(DOUYIN_PACKAGES)
         add(PDD)
+        addAll(TAOBAO_PACKAGES)
+        addAll(OTHER_ECOMMERCE_PACKAGES)
         addAll(BANK_APP_PACKAGES)
     }
 

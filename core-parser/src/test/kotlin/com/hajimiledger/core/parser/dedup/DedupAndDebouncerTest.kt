@@ -347,4 +347,36 @@ class DedupAndDebouncerTest {
             DedupDecisionEngine.decide(farBank, 5L, AccountMatchConfidence.CARD_TAIL, 16_000L, listOf(usdTx))
         )
     }
+
+    @Test
+    fun `L3 cross-channel merges Taobao and Alipay notifications into one record`() {
+        val taobaoExisting = existing(
+            id = 60L,
+            amountMinor = 12_900L,
+            bookedMinor = 12_900L,
+            merchant = "机械键盘",
+            sourceChannel = SourceChannel.TAOBAO,
+            sourceType = SourceType.NOTIFICATION,
+            instanceKey = "notif:tb60"
+        )
+        val alipayIncoming = candidate(
+            amountMinor = 12_900L,
+            merchant = "支付宝",
+            sourceChannel = SourceChannel.ALIPAY,
+            captureChannel = CaptureChannel.NOTIFICATION,
+            instanceKey = "notif:ali60",
+            timeMs = t0 + 3_000L
+        )
+        val decision = DedupDecisionEngine.decide(
+            incoming = alipayIncoming,
+            incomingAccountId = 2L,
+            incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+            incomingBaseEstimateOrConfirmedMinor = 12_900L,
+            existingRecords = listOf(taobaoExisting)
+        )
+        assertTrue(decision is DedupDecision.MergeInto)
+        val merge = decision as DedupDecision.MergeInto
+        assertEquals(60L, merge.targetTransactionId)
+        assertFalse(merge.upgradeMerchant)
+    }
 }

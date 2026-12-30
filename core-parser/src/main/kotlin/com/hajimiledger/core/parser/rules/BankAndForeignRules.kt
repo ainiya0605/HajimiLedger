@@ -180,8 +180,11 @@ class DomesticBankRule : CaptureRule {
     override val priority: Int = 50
 
     private val REFUND_CUE = Regex("退款|退货|退回|冲正|撤销")
-    private val INCOME_CUE = Regex("收入|入账|到账|转入|存入|代发工资|工资|结息|收款")
-    private val EXPENSE_CUE = Regex("支出|消费|扣款|转出|支取|刷卡|快捷支付|网上支付|代扣|付款|支付")
+    private val INCOME_CUE = Regex("收入|入账|到账|转入|存入|代发工资|工资|结息|收款|向您?转账|收到.{0,12}转账")
+    private val EXPENSE_CUE = Regex(
+        "支出|消费|扣款|转出|支取|刷卡|快捷支付|网上支付|代扣|付款|支付|转账成功|已转账|转账支出|转账支取|转账扣款|汇款成功|已汇款|汇出|跨行转出|网银转出|向(?!您|你)[^\\s，,。]{1,20}转账"
+    )
+    private val PENDING_TRANSFER_CUE = Regex("(?:转账|汇款).{0,16}(?:处理中|待确认|待审核|受理中|提交成功)|(?:处理中|待确认|待审核).{0,12}(?:转账|汇款)")
 
     private val SUMMARY_MERCHANT_REGEX = Regex(
         "(?:摘要|商户|交易商户|对方|附言|在)\\s*[:：]?\\s*([^\\n，,。；;()（）]{2,28})"
@@ -206,8 +209,13 @@ class DomesticBankRule : CaptureRule {
             return null
         }
 
+        if (PENDING_TRANSFER_CUE.containsMatchIn(combined)) {
+            return null
+        }
+        val incomingTransferToSelf = Regex("向您?转账|收到.{0,12}转账").containsMatchIn(combined)
         val type = when {
             REFUND_CUE.containsMatchIn(combined) -> TransactionType.REFUND
+            incomingTransferToSelf -> TransactionType.INCOME
             EXPENSE_CUE.containsMatchIn(combined) -> TransactionType.EXPENSE
             INCOME_CUE.containsMatchIn(combined) -> TransactionType.INCOME
             else -> return null

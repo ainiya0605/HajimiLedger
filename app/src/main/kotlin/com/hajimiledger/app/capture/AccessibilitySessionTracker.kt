@@ -149,7 +149,7 @@ class AccessibilitySessionTracker {
         return key
     }
 
-    private val COMPLETION_MARKER_REGEX = Regex("支付成功|付款成功|收款成功|退款成功|已收钱|已付款|到账成功")
+    private val COMPLETION_MARKER_REGEX = Regex("支付成功|付款成功|收款成功|退款成功|已收钱|已付款|到账成功|转账成功|已转账|已发起转账|等待朋友确认收款|待朋友收款|等待对方收款|已转给|交易成功")
     private val PRIMARY_AMOUNT_REGEX = Regex("[¥￥$€£₩]\\s*\\d[\\d,]*(?:\\.\\d{1,2})?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*元")
 
     private fun normalizeFingerprint(text: String): String {

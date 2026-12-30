@@ -685,4 +685,124 @@ class CaptureParserEngineTest {
         )
         assertTrue("Order list tab without strong completion header must stay Unmatched, got $orderListTab", orderListTab is ParseOutcome.Unmatched)
     }
+
+    @Test
+    fun `35 Shopping platforms Taobao, Tmall, Xianyu, Eleme, Dewu, Vipshop parse cleanly`() {
+        val tb = assertMatched(
+            notif(SupportedPackages.TAOBAO, "淘宝", "买家已付款：实付¥129.00，商品：机械键盘，订单号：TB202612310001")
+        )
+        assertEquals(TransactionType.EXPENSE, tb.type)
+        assertEquals(12_900L, tb.originalAmountMinor)
+        assertEquals(SourceChannel.TAOBAO, tb.sourceChannel)
+
+        val xianyu = assertMatched(
+            notif(SupportedPackages.XIANYU, "闲鱼", "交易成功，付款¥88.50，商品：二手耳机")
+        )
+        assertEquals(8_850L, xianyu.originalAmountMinor)
+        assertEquals(SourceChannel.TAOBAO, xianyu.sourceChannel)
+
+        val eleme = assertMatched(
+            notif(SupportedPackages.ELEME, "饿了么", "订单已支付，实付¥23.80，商户：麻辣烫")
+        )
+        assertEquals(2_380L, eleme.originalAmountMinor)
+        assertEquals(SourceChannel.ECOMMERCE, eleme.sourceChannel)
+
+        val dewu = assertMatched(
+            notif(SupportedPackages.DEWU, "得物", "已付款¥599.00，商品：运动鞋")
+        )
+        assertEquals(59_900L, dewu.originalAmountMinor)
+        assertEquals(SourceChannel.ECOMMERCE, dewu.sourceChannel)
+
+        val vip = assertMatched(
+            notif(SupportedPackages.VIPSHOP, "唯品会", "订单消费¥199.00")
+        )
+        assertEquals(19_900L, vip.originalAmountMinor)
+        assertEquals(SourceChannel.ECOMMERCE, vip.sourceChannel)
+
+        val tmall = assertMatched(
+            notif(SupportedPackages.TMALL, "天猫", "付款成功，实付¥329.00，商品：蓝牙耳机")
+        )
+        assertEquals(32_900L, tmall.originalAmountMinor)
+        assertEquals(SourceChannel.TAOBAO, tmall.sourceChannel)
+
+        val dianping = assertMatched(
+            notif(SupportedPackages.DIANPING, "大众点评", "支付成功，实付¥88.00，商户：火锅店")
+        )
+        assertEquals(8_800L, dianping.originalAmountMinor)
+        assertEquals(SourceChannel.ECOMMERCE, dianping.sourceChannel)
+
+        val xhs = assertMatched(
+            notif(SupportedPackages.XIAOHONGSHU, "小红书", "订单已支付，实付¥69.90，商品：收纳盒")
+        )
+        assertEquals(6_990L, xhs.originalAmountMinor)
+        assertEquals(SourceChannel.ECOMMERCE, xhs.sourceChannel)
+    }
+
+    @Test
+    fun `36 Outgoing transfers on WeChat, Alipay, and Bank parse as EXPENSE while incoming and friend chats stay safe`() {
+        val wxAcc = assertMatched(
+            acc(SupportedPackages.WECHAT, "微信转账", "已发起转账\n你已向张三转账\n¥50.00\n等待朋友确认收款\n完成")
+        )
+        assertEquals(TransactionType.EXPENSE, wxAcc.type)
+        assertEquals(5_000L, wxAcc.originalAmountMinor)
+        assertEquals("张三", wxAcc.merchantNormalized)
+
+        val wxNotif = assertMatched(
+            notif(SupportedPackages.WECHAT, "微信支付", "微信转账凭证：已发起转账¥66.00，收款人：李四")
+        )
+        assertEquals(TransactionType.EXPENSE, wxNotif.type)
+        assertEquals(6_600L, wxNotif.originalAmountMinor)
+        assertEquals("李四", wxNotif.merchantNormalized)
+
+        // Casual friend chat mentioning transfer MUST remain Unmatched!
+        val chatTransfer = engine.parse(
+            notif(SupportedPackages.WECHAT, "小明", "昨天我给你转账50元收到了吗")
+        )
+        assertTrue("Casual friend chat mentioning transfer must remain Unmatched, got $chatTransfer", chatTransfer is ParseOutcome.Unmatched)
+
+        val aliAcc = assertMatched(
+            acc(SupportedPackages.ALIPAY, "转账成功", "转账成功\n已转给王五\n¥200.00\n付款方式：余额宝")
+        )
+        assertEquals(TransactionType.EXPENSE, aliAcc.type)
+        assertEquals(20_000L, aliAcc.originalAmountMinor)
+        assertEquals("王五", aliAcc.merchantNormalized)
+
+        val aliNotifOut = assertMatched(
+            notif(SupportedPackages.ALIPAY, "支付宝通知", "你已成功向赵六转账120.00元，付款方式：花呗")
+        )
+        assertEquals(TransactionType.EXPENSE, aliNotifOut.type)
+        assertEquals(12_000L, aliNotifOut.originalAmountMinor)
+        assertEquals("赵六", aliNotifOut.merchantNormalized)
+
+        val aliNotifIn = assertMatched(
+            notif(SupportedPackages.ALIPAY, "支付宝通知", "张三向你转账500.00元，已到账")
+        )
+        assertEquals(TransactionType.INCOME, aliNotifIn.type)
+        assertEquals(50_000L, aliNotifIn.originalAmountMinor)
+
+        val bankOut = assertMatched(
+            notif("com.oplus.mms", "95555", "【招商银行】您尾号8848账户向李四转账300.00元，余额1200.00元。")
+        )
+        assertEquals(TransactionType.EXPENSE, bankOut.type)
+        assertEquals(30_000L, bankOut.originalAmountMinor)
+
+        val bankIn = assertMatched(
+            notif("com.oplus.mms", "95555", "【招商银行】您尾号8848账户收到张三转账500.00元，余额1700.00元。")
+        )
+        assertEquals(TransactionType.INCOME, bankIn.type)
+        assertEquals(50_000L, bankIn.originalAmountMinor)
+
+        val pendingBankTransfers = listOf(
+            notif("com.oplus.mms", "95555", "【招商银行】您尾号8848账户转账300.00元处理中，请稍候。"),
+            notif("com.oplus.mms", "95555", "【招商银行】您尾号8848账户转账待确认，金额300.00元。"),
+            notif("com.oplus.mms", "95555", "【工商银行】您尾号8601账户汇款待审核，金额500.00元。")
+        )
+        for (sample in pendingBankTransfers) {
+            val outcome = engine.parse(sample)
+            assertTrue(
+                "Pending bank transfer must NOT be booked prematurely, got $outcome for ${sample.text}",
+                outcome is ParseOutcome.IgnoredByFilter || outcome is ParseOutcome.Unmatched
+            )
+        }
+    }
 }

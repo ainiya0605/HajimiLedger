@@ -76,23 +76,39 @@ class EcommerceNotificationRule : CaptureRule {
         val sourceChannel = resolveChannel(event.packageName) ?: return null
         val combined = "${event.title}\n${event.text}"
         val type = when {
-            combined.contains("退款成功") || combined.contains("退款已到账") || combined.contains("已原路退回") ->
+            combined.contains("退款成功") || combined.contains("退款已到账") ||
+                combined.contains("已原路退回") || combined.contains("退款完成") ||
+                combined.contains("已退款") ->
                 TransactionType.REFUND
             combined.contains("支付成功") || combined.contains("付款成功") ||
                 combined.contains("下单成功") || combined.contains("实付") ||
-                combined.contains("扣款成功") ->
+                combined.contains("扣款成功") || combined.contains("已支付") ||
+                combined.contains("已付款") || combined.contains("买家已付款") ||
+                combined.contains("交易成功") || combined.contains("成功付款") ||
+                combined.contains("消费") ->
                 TransactionType.EXPENSE
             else -> return null
         }
 
         val money = MoneyTextExtractor.extractPrimaryCnyMoney(combined) ?: return null
         if (money.amountMinor <= 0L) return null
-        val defaultMerchant = when (sourceChannel) {
-            SourceChannel.MEITUAN -> "美团"
-            SourceChannel.JD -> "京东"
-            SourceChannel.PDD -> "拼多多"
-            SourceChannel.DOUYIN -> "抖音"
-            else -> "电商消费"
+        val defaultMerchant = when (event.packageName) {
+            SupportedPackages.TAOBAO -> "淘宝"
+            SupportedPackages.TMALL -> "天猫"
+            SupportedPackages.XIANYU -> "闲鱼"
+            SupportedPackages.ELEME -> "饿了么"
+            SupportedPackages.DIANPING -> "大众点评"
+            SupportedPackages.DEWU -> "得物"
+            SupportedPackages.XIAOHONGSHU -> "小红书"
+            SupportedPackages.VIPSHOP -> "唯品会"
+            else -> when (sourceChannel) {
+                SourceChannel.MEITUAN -> "美团"
+                SourceChannel.JD -> "京东"
+                SourceChannel.PDD -> "拼多多"
+                SourceChannel.DOUYIN -> "抖音"
+                SourceChannel.TAOBAO -> "淘宝"
+                else -> "电商消费"
+            }
         }
 
         val extractedMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
@@ -125,6 +141,8 @@ class EcommerceNotificationRule : CaptureRule {
         packageName == SupportedPackages.JD -> SourceChannel.JD
         packageName == SupportedPackages.PDD -> SourceChannel.PDD
         packageName in SupportedPackages.DOUYIN_PACKAGES -> SourceChannel.DOUYIN
+        packageName in SupportedPackages.TAOBAO_PACKAGES -> SourceChannel.TAOBAO
+        packageName in SupportedPackages.OTHER_ECOMMERCE_PACKAGES -> SourceChannel.ECOMMERCE
         else -> null
     }
 }
