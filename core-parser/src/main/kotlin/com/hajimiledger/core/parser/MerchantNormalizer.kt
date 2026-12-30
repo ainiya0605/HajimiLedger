@@ -10,11 +10,25 @@ object MerchantNormalizer {
         "财付通",
         "支付宝",
         "微信支付",
+        "云闪付",
         "境外消费",
         "境外交易",
         "银联",
         "网联",
-        "快捷支付"
+        "快捷支付",
+        "淘宝",
+        "天猫",
+        "闲鱼",
+        "京东",
+        "拼多多",
+        "美团",
+        "饿了么",
+        "抖音",
+        "大众点评",
+        "得物",
+        "小红书",
+        "唯品会",
+        "电商消费"
     )
 
     private val OVERSEAS_ALIAS_RULES: List<Pair<Regex, String>> = listOf(

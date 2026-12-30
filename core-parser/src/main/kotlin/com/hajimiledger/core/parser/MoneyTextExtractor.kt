@@ -35,6 +35,23 @@ object MoneyTextExtractor {
         "(?:实付|实际支付|实际付款|实扣|付款金额|支付金额|扣款金额|退款金额|收款金额|到账金额|转账金额|转出金额|红包金额)\\s*[:：]?\\s*(?:人民币|RMB|CNY)?\\s*[¥￥]?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*元?"
     )
 
+    private val ORIGINAL_ORDER_AMOUNT_LABEL_REGEX = Regex(
+        "(?:实付|实际支付|实际付款|实扣|原价|订单金额|商品总价|商品金额|应付)"
+    )
+
+    private val REFUND_AMOUNT_LABEL_REGEX = Regex(
+        "(?:退款金额|实退金额|实退|已退金额|已退款|退回金额|原路退回|退款|退回)\\s*[:：]?\\s*(?:人民币|RMB|CNY)?\\s*[¥￥]?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*元?"
+    )
+
+    private val REFUND_MARKER_CNY_REGEX = Regex(
+        "(?:退款成功|退款已到账|退款完成|已原路退回|退款到账)(?:[ \\t]*[:：]?[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?|[ \\t]+(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元|\\n[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?)"
+    )
+
+    private val REFUND_FOREIGN_LABEL_REGEX = Regex(
+        "(?:退款金额|实退金额|实退|已退金额|已退款|退回金额|原路退回|退款|退回|refund(?:ed)?)\\s*[:：]?\\s*(?:(USD|US\\$|\\$|美元|EUR|€|欧元|HKD|HK\\$|港币|GBP|£|英镑|SGD|S\\$|新加坡元|新币|JPY|日元|KRW|₩|韩元)\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)|(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(USD|美元|EUR|欧元|HKD|港币|GBP|英镑|SGD|新加坡元|新币|JPY|日元|KRW|韩元))(?![A-Za-z])",
+        RegexOption.IGNORE_CASE
+    )
+
     private val PAYMENT_SUCCESS_CNY_REGEX = Regex(
         "(?:支付成功|付款成功|已支付|已付款|收款成功|到账成功|退款成功|转账成功|已转账|已发起转账|转账已发起|已转给|已转出|红包已发出|已发出红包|已发红包|塞钱成功|交易成功)(?:[ \\t]*[:：]?[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?|[ \\t]+(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元|\\n[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?)"
     )
@@ -152,6 +169,66 @@ object MoneyTextExtractor {
         }
 
         return false
+    }
+
+    fun extractRefundForeignMoney(text: String): ExtractedMoney? {
+        val cleaned = stripBalanceClauses(text)
+            .replace(BANK_CONFIRMED_CNY_REGEX, " ")
+            .replace(EXPLICIT_ACCOUNT_CURRENCY_REGEX, " ")
+        REFUND_FOREIGN_LABEL_REGEX.find(cleaned)?.let { match ->
+            val token = match.groupValues[1].ifEmpty { match.groupValues[4] }
+            val rawNum = match.groupValues[2].ifEmpty { match.groupValues[3] }
+            val currency = mapCurrencyToken(token)
+            if (currency != null && rawNum.isNotEmpty()) {
+                val minor = parseSafe(currency, rawNum, requirePositive = false)
+                if (minor != null) return if (minor > 0L) ExtractedMoney(minor, currency) else null
+            }
+        }
+        if (ORIGINAL_ORDER_AMOUNT_LABEL_REGEX.containsMatchIn(cleaned)) {
+            return null
+        }
+        return extractForeignMoney(cleaned)
+    }
+
+    /**
+     * Dedicated refund amount extractor so refund receipts that also display the original order
+     * amount (e.g. "实付 ¥100.00" alongside "退款金额 ¥20.00") never book the original payment.
+     * Returns null when original-order labels appear without an explicit refund amount.
+     */
+    fun extractRefundCnyMoney(text: String): ExtractedMoney? {
+        val withoutBalance = stripBalanceClauses(text)
+        val isJpyContext = JPY_SYMBOL_HINT_REGEX.containsMatchIn(withoutBalance)
+
+        REFUND_AMOUNT_LABEL_REGEX.find(withoutBalance)?.let { match ->
+            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1], requirePositive = false)
+            if (minor != null) {
+                return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+            }
+        }
+
+        REFUND_MARKER_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val rawNum = match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            if (rawNum.isNotEmpty()) {
+                val currency = if (match.groupValues[2].isEmpty() && isJpyContext && !match.value.contains("元") &&
+                    !match.value.contains("人民币") && !match.value.contains("RMB") && !match.value.contains("CNY")
+                ) {
+                    CurrencySpec.JPY
+                } else {
+                    CurrencySpec.CNY
+                }
+                val minor = parseSafe(currency, rawNum, requirePositive = false)
+                if (minor != null) {
+                    return if (minor > 0L) ExtractedMoney(minor, currency) else null
+                }
+            }
+        }
+
+        if (ORIGINAL_ORDER_AMOUNT_LABEL_REGEX.containsMatchIn(withoutBalance)) {
+            return null
+        }
+        return extractPrimaryCnyMoney(withoutBalance)
     }
 
     fun extractPrimaryCnyMoney(text: String): ExtractedMoney? {

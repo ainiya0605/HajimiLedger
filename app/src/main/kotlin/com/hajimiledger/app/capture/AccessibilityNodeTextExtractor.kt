@@ -1,6 +1,7 @@
 package com.hajimiledger.app.capture
 
 import android.view.accessibility.AccessibilityNodeInfo
+import com.hajimiledger.core.parser.SupportedPackages
 
 /**
  * Privacy-hardened, bounded DFS extractor for payment-completion screens (SPEC.md §4.1 & §6.2):
@@ -14,7 +15,7 @@ object AccessibilityNodeTextExtractor {
     private const val MAX_DEPTH: Int = 24
     private const val MAX_NODES: Int = 384
 
-    private val COMPLETION_MARKERS: List<String> = listOf(
+    private val WALLET_COMPLETION_MARKERS: List<String> = listOf(
         "支付成功",
         "付款成功",
         "收款成功",
@@ -39,6 +40,45 @@ object AccessibilityNodeTextExtractor {
         "塞钱成功",
         "交易成功"
     )
+
+    private val UNIONPAY_COMPLETION_MARKERS: List<String> = listOf(
+        "支付成功",
+        "付款成功",
+        "交易成功",
+        "消费成功",
+        "扣款成功",
+        "收款成功",
+        "退款成功",
+        "已退款",
+        "已原路退回"
+    )
+
+    private val ECOMMERCE_COMPLETION_MARKERS: List<String> = listOf(
+        "支付成功",
+        "付款成功",
+        "下单成功",
+        "扣款成功",
+        "买家已付款",
+        "交易成功",
+        "成功付款",
+        "退款成功",
+        "退款已到账",
+        "已原路退回",
+        "退款完成"
+    )
+
+    private fun completionMarkersFor(packageName: String?): List<String> = when {
+        packageName == SupportedPackages.UNIONPAY -> UNIONPAY_COMPLETION_MARKERS
+        packageName != null && (
+            packageName in SupportedPackages.MEITUAN_PACKAGES ||
+                packageName == SupportedPackages.JD ||
+                packageName == SupportedPackages.PDD ||
+                packageName in SupportedPackages.DOUYIN_PACKAGES ||
+                packageName in SupportedPackages.TAOBAO_PACKAGES ||
+                packageName in SupportedPackages.OTHER_ECOMMERCE_PACKAGES
+            ) -> ECOMMERCE_COMPLETION_MARKERS
+        else -> WALLET_COMPLETION_MARKERS
+    }
 
     private val NON_HEADER_CONDITIONAL_PHRASES: List<String> = listOf(
         "支付成功后",
@@ -88,16 +128,17 @@ object AccessibilityNodeTextExtractor {
         )
     }
 
-    fun extractPaymentScreenText(root: AccessibilityNodeInfo?): String? {
+    fun extractPaymentScreenText(root: AccessibilityNodeInfo?, packageName: String? = null): String? {
         if (root == null) return null
-        return extractPaymentScreenTextFromLines(probeScreenNodes(root).lines)
+        return extractPaymentScreenTextFromLines(probeScreenNodes(root).lines, packageName)
     }
 
-    fun extractPaymentScreenTextFromLines(lines: List<String>): String? {
+    fun extractPaymentScreenTextFromLines(lines: List<String>, packageName: String? = null): String? {
         if (lines.isEmpty()) return null
+        val markers = completionMarkersFor(packageName)
         val hasCompletionHeader = lines.any { line ->
             line.length <= 40 &&
-                COMPLETION_MARKERS.any { line.contains(it) } &&
+                markers.any { line.contains(it) } &&
                 NON_HEADER_CONDITIONAL_PHRASES.none { line.contains(it) }
         }
         return if (hasCompletionHeader) lines.joinToString("\n") else null

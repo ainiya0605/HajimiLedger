@@ -834,4 +834,163 @@ class CaptureParserEngineTest {
         )
         assertTrue("Casual red-packet chat must remain Unmatched, got $casualRedPacketChat", casualRedPacketChat is ParseOutcome.Unmatched)
     }
+
+    @Test
+    fun `38 Dual-channel Accessibility rules parse UnionPay and shopping screens while blocking product pages, banks, and SMS`() {
+        val tbAcc = assertMatched(
+            acc(
+                SupportedPackages.TAOBAO,
+                "下单成功",
+                "下单成功\n买家已付款\n【机械键盘旗舰店】\n¥129.00\n订单号：TB202612310099"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, tbAcc.type)
+        assertEquals(12_900L, tbAcc.originalAmountMinor)
+        assertEquals(SourceChannel.TAOBAO, tbAcc.sourceChannel)
+        assertEquals(CaptureChannel.ACCESSIBILITY, tbAcc.captureChannel)
+
+        val jdRefundAcc = assertMatched(
+            acc(
+                SupportedPackages.JD,
+                "退款已到账",
+                "退款已到账\n京东自营数码\n¥59.90\n已原路退回"
+            )
+        )
+        assertEquals(TransactionType.REFUND, jdRefundAcc.type)
+        assertEquals(5_990L, jdRefundAcc.originalAmountMinor)
+        assertEquals(SourceChannel.JD, jdRefundAcc.sourceChannel)
+
+        val pddAcc = assertMatched(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "支付成功\n商户：水果严选店\n¥18.50"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, pddAcc.type)
+        assertEquals(1_850L, pddAcc.originalAmountMinor)
+        assertEquals(SourceChannel.PDD, pddAcc.sourceChannel)
+
+        val mtAcc = assertMatched(
+            acc(
+                SupportedPackages.MEITUAN_PACKAGES.first(),
+                "美团",
+                "付款成功\n商户：瑞幸咖啡\n¥19.90"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, mtAcc.type)
+        assertEquals(1_990L, mtAcc.originalAmountMinor)
+        assertEquals(SourceChannel.MEITUAN, mtAcc.sourceChannel)
+
+        val upAcc = assertMatched(
+            acc(
+                SupportedPackages.UNIONPAY,
+                "云闪付",
+                "支付成功\n商户：星巴克\n¥36.00\n付款方式：招商银行信用卡(8848)"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, upAcc.type)
+        assertEquals(3_600L, upAcc.originalAmountMinor)
+        assertEquals(SourceChannel.UNIONPAY, upAcc.sourceChannel)
+        assertEquals("星巴克", upAcc.merchantNormalized)
+
+        val upRefundAcc = assertMatched(
+            acc(
+                SupportedPackages.UNIONPAY,
+                "云闪付",
+                "已原路退回\n商户：星巴克\n¥36.00"
+            )
+        )
+        assertEquals(TransactionType.REFUND, upRefundAcc.type)
+        assertEquals(3_600L, upRefundAcc.originalAmountMinor)
+
+        // Product / order-list screens without strong completion headers MUST NOT match on Accessibility
+        val productPage = engine.parse(
+            acc(SupportedPackages.TAOBAO, "商品详情", "机械键盘 实付¥129.00 已付款1000+人 立即购买")
+        )
+        assertTrue("Product page must stay Unmatched on Accessibility, got $productPage", productPage is ParseOutcome.Unmatched)
+
+        val orderList = engine.parse(
+            acc(SupportedPackages.JD, "我的订单", "全部订单\n已支付 ¥59.90\n待收货")
+        )
+        assertTrue("Order list tab must stay Unmatched on Accessibility, got $orderList", orderList is ParseOutcome.Unmatched)
+
+        val upLoose = engine.parse(
+            acc(SupportedPackages.UNIONPAY, "云闪付", "账单详情\n消费 ¥36.00")
+        )
+        assertTrue("UnionPay bill page without strong header must stay Unmatched, got $upLoose", upLoose is ParseOutcome.Unmatched)
+
+        // Bank apps, SMS apps, and random packages MUST remain strictly excluded from Accessibility
+        assertTrue(!SupportedPackages.ACCESSIBILITY_WHITELIST.contains("cmb.pb"))
+        assertTrue(!SupportedPackages.ACCESSIBILITY_WHITELIST.contains("com.oplus.mms"))
+        assertTrue(!SupportedPackages.ACCESSIBILITY_WHITELIST.contains("com.example.random"))
+
+        val bankAcc = engine.parse(acc("cmb.pb", "招商银行", "支付成功 ¥88.00"))
+        assertTrue("Bank app must stay ignored on Accessibility, got $bankAcc", bankAcc is ParseOutcome.IgnoredByFilter)
+
+        val smsAcc = engine.parse(acc("com.oplus.mms", "95555", "【招商银行】消费88.00元"))
+        assertTrue("SMS app must stay ignored on Accessibility, got $smsAcc", smsAcc is ParseOutcome.IgnoredByFilter)
+
+        // Partial refund displaying original order "实付" MUST extract refund amount, never original order price
+        val partialRefund = assertMatched(
+            acc(
+                SupportedPackages.TAOBAO,
+                "退款成功",
+                "退款成功\n原订单实付 ¥100.00\n退款金额 ¥20.00\n已原路退回"
+            )
+        )
+        assertEquals(TransactionType.REFUND, partialRefund.type)
+        assertEquals(2_000L, partialRefund.originalAmountMinor)
+
+        val unionPayPartialRefund = assertMatched(
+            acc(
+                SupportedPackages.UNIONPAY,
+                "云闪付",
+                "退款成功\n实付 ¥88.00\n退款金额 ¥28.00\n商户：星巴克"
+            )
+        )
+        assertEquals(TransactionType.REFUND, unionPayPartialRefund.type)
+        assertEquals(2_800L, unionPayPartialRefund.originalAmountMinor)
+
+        // Refund page with ONLY original "实付" and no explicit refund amount MUST stay Unmatched
+        val ambiguousRefund = engine.parse(
+            acc(
+                SupportedPackages.JD,
+                "退款完成",
+                "退款完成\n实付 ¥100.00\n商品：无线鼠标"
+            )
+        )
+        assertTrue("Refund page without explicit refund amount must stay Unmatched, got $ambiguousRefund", ambiguousRefund is ParseOutcome.Unmatched)
+
+        // Zero-yuan shopping completion page with coupon face value MUST be blocked
+        val zeroOrder = engine.parse(
+            acc(
+                SupportedPackages.TAOBAO,
+                "下单成功",
+                "下单成功\n优惠券抵扣 ¥15.00\n实付 ¥0.00"
+            )
+        )
+        assertTrue("Zero-yuan shopping receipt must not book coupon face value, got $zeroOrder", zeroOrder !is ParseOutcome.Matched)
+
+        // Foreign partial refund & zero refund boundary checks for UnionPay
+        val foreignPartialRefund = assertMatched(
+            acc(
+                SupportedPackages.UNIONPAY,
+                "云闪付",
+                "退款成功\n实付 USD 50.00\n退款金额 USD 12.50\n商户：OPENAI"
+            )
+        )
+        assertEquals(TransactionType.REFUND, foreignPartialRefund.type)
+        assertEquals(CurrencySpec.USD, foreignPartialRefund.originalCurrency)
+        assertEquals(1_250L, foreignPartialRefund.originalAmountMinor)
+
+        val zeroRefund = engine.parse(
+            acc(
+                SupportedPackages.TAOBAO,
+                "退款成功",
+                "退款成功\n实付 ¥100.00\n退款金额 ¥0.00"
+            )
+        )
+        assertTrue("Zero-yuan refund must not book original payment, got $zeroRefund", zeroRefund !is ParseOutcome.Matched)
+    }
 }

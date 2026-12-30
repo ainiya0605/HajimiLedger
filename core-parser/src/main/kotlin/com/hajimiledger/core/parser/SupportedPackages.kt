@@ -97,21 +97,25 @@ object SupportedPackages {
     )
 
     /**
-     * Strict minimal package whitelist for AccessibilityService (SPEC.md §4.1 & §6.2).
+     * Payment, wallet, and shopping/food-delivery package whitelist for AccessibilityService.
+     * Deliberately excludes all bank apps and system SMS apps to avoid triggering bank security
+     * warnings and to preserve minimal-privilege isolation.
      */
-    val ACCESSIBILITY_WHITELIST: Set<String> = setOf(WECHAT, ALIPAY)
-
-    val NOTIFICATION_WHITELIST: Set<String> = buildSet {
+    val ACCESSIBILITY_WHITELIST: Set<String> = buildSet {
         add(WECHAT)
         add(ALIPAY)
         add(UNIONPAY)
-        addAll(SMS_PACKAGES)
         addAll(MEITUAN_PACKAGES)
         add(JD)
-        addAll(DOUYIN_PACKAGES)
         add(PDD)
+        addAll(DOUYIN_PACKAGES)
         addAll(TAOBAO_PACKAGES)
         addAll(OTHER_ECOMMERCE_PACKAGES)
+    }
+
+    val NOTIFICATION_WHITELIST: Set<String> = buildSet {
+        addAll(ACCESSIBILITY_WHITELIST)
+        addAll(SMS_PACKAGES)
         addAll(BANK_APP_PACKAGES)
     }
 

@@ -3,8 +3,10 @@ package com.hajimiledger.core.parser
 import com.hajimiledger.core.parser.rules.AlipayAccessibilityRule
 import com.hajimiledger.core.parser.rules.AlipayNotificationRule
 import com.hajimiledger.core.parser.rules.DomesticBankRule
+import com.hajimiledger.core.parser.rules.EcommerceAccessibilityRule
 import com.hajimiledger.core.parser.rules.EcommerceNotificationRule
 import com.hajimiledger.core.parser.rules.ForeignCurrencyBankRule
+import com.hajimiledger.core.parser.rules.UnionPayAccessibilityRule
 import com.hajimiledger.core.parser.rules.UnionPayNotificationRule
 import com.hajimiledger.core.parser.rules.WeChatAccessibilityRule
 import com.hajimiledger.core.parser.rules.WeChatNotificationRule
@@ -37,6 +39,8 @@ class CaptureParserEngine(
         fun defaultRules(): List<CaptureRule> = listOf(
             WeChatAccessibilityRule(),
             AlipayAccessibilityRule(),
+            UnionPayAccessibilityRule(),
+            EcommerceAccessibilityRule(),
             WeChatNotificationRule(),
             AlipayNotificationRule(),
             UnionPayNotificationRule(),

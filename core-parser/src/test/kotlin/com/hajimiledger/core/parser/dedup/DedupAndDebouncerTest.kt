@@ -292,6 +292,92 @@ class DedupAndDebouncerTest {
     }
 
     @Test
+    fun `Dual-channel Taobao, JD, and UnionPay require tradeNo for auto-dedup and otherwise flag POSSIBLE_DUPLICATE`() {
+        val pairs = listOf(
+            Triple(SourceChannel.TAOBAO, "机械键盘旗舰店", "淘宝"),
+            Triple(SourceChannel.JD, "京东自营数码", "京东"),
+            Triple(SourceChannel.UNIONPAY, "星巴克", "云闪付")
+        )
+        pairs.forEachIndexed { idx, (channel, specificMerchant, genericMerchant) ->
+            // 1. Without shared externalTradeNo: NEVER silently merge distinct same-amount orders!
+            val accNoTrade = existing(
+                id = 60L + idx,
+                amountMinor = 9900L,
+                bookedMinor = 9900L,
+                merchant = specificMerchant,
+                timeMs = t0,
+                sourceType = SourceType.ACCESSIBILITY,
+                sourceChannel = channel,
+                instanceKey = "acc:${channel.name}:$idx"
+            )
+            val notifNoTrade = candidate(
+                amountMinor = 9900L,
+                merchant = genericMerchant,
+                timeMs = t0 + 3_000L,
+                sourceChannel = channel,
+                captureChannel = CaptureChannel.NOTIFICATION,
+                instanceKey = "notif:${channel.name}:$idx"
+            )
+            val noTradeDecision = DedupDecisionEngine.decide(
+                incoming = notifNoTrade,
+                incomingAccountId = 2L,
+                incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+                incomingBaseEstimateOrConfirmedMinor = 9900L,
+                existingRecords = listOf(accNoTrade)
+            )
+            assertTrue(
+                "Expected BookNeedsReview(POSSIBLE_DUPLICATE) without tradeNo for $channel, got $noTradeDecision",
+                noTradeDecision is DedupDecision.BookNeedsReview &&
+                    noTradeDecision.reason == ReviewReason.POSSIBLE_DUPLICATE
+            )
+
+            // 2. With shared externalTradeNo: L2 suppresses duplicate cleanly with zero manual work!
+            val tradeNo = "ORD20261231$idx"
+            val accWithTrade = accNoTrade.copy(
+                externalTradeNamespace = channel.name,
+                externalTradeNo = tradeNo
+            )
+            val notifWithTrade = notifNoTrade.copy(
+                externalTradeNamespace = channel.name,
+                externalTradeNo = tradeNo
+            )
+            val tradeDecision = DedupDecisionEngine.decide(
+                incoming = notifWithTrade,
+                incomingAccountId = 2L,
+                incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+                incomingBaseEstimateOrConfirmedMinor = 9900L,
+                existingRecords = listOf(accWithTrade)
+            )
+            assertTrue(
+                "Expected IgnoreDuplicate with matching tradeNo for $channel, got $tradeDecision",
+                tradeDecision is DedupDecision.IgnoreDuplicate
+            )
+
+            // 3. Same capture channel, same amount, DIFFERENT specific merchant: MUST stay BookConfirmed (no false review noise)
+            val notifOtherShop = notifNoTrade.copy(
+                merchantNormalized = "另一家完全不同的店铺",
+                sourceInstanceKey = "notif:${channel.name}:other:$idx"
+            )
+            val existingNotif = accNoTrade.copy(
+                sourceType = SourceType.NOTIFICATION,
+                sourceInstanceKey = "notif:${channel.name}:orig:$idx"
+            )
+            val sameChannelDiffShop = DedupDecisionEngine.decide(
+                incoming = notifOtherShop,
+                incomingAccountId = 2L,
+                incomingAccountConfidence = AccountMatchConfidence.CHANNEL_DEFAULT,
+                incomingBaseEstimateOrConfirmedMinor = 9900L,
+                existingRecords = listOf(existingNotif)
+            )
+            assertEquals(
+                "Same capture channel with distinct merchant must book confirmed for $channel",
+                DedupDecision.BookConfirmed,
+                sameChannelDiffShop
+            )
+        }
+    }
+
+    @Test
     fun `L3 rejects WeChat vs Alipay, conflicting specific merchants, and flags multi-candidate ambiguity`() {
         val wx = existing(id = 40L, amountMinor = 2000L, bookedMinor = 2000L, merchant = "瑞幸咖啡", sourceChannel = SourceChannel.WECHAT_PAY, instanceKey = "notif:40")
         val ali = candidate(amountMinor = 2000L, merchant = "瑞幸咖啡", sourceChannel = SourceChannel.ALIPAY, instanceKey = "notif:41", timeMs = t0 + 2_000L)

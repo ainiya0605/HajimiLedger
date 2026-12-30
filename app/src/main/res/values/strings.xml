@@ -10,7 +10,7 @@
 
     <string name="notification_listener_label">基米记米 支付通知识别</string>
     <string name="accessibility_service_label">基米记米 支付完成页识别</string>
-    <string name="accessibility_service_description">仅监听微信与支付宝的支付完成页面以补齐自动记账，跳过所有密码输入框，数据 100% 留存本地不联网。</string>
+    <string name="accessibility_service_description">仅监听微信、支付宝、云闪付及常用购物/外卖平台的支付与退款完成页（不含手机银行与短信 App），严格跳过密码框，数据 100% 留存本地不联网。</string>
     <string name="notification_channel_auto_booking_name">自动记账提醒</string>
     <string name="notification_channel_auto_booking_desc">展示自动识别入账结果，支持快捷修改分类或一键撤回。</string>
     <string name="notification_action_edit">修改</string>

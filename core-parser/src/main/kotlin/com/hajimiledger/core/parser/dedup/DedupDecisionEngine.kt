@@ -60,6 +60,31 @@ object DedupDecisionEngine {
     const val SAME_SOURCE_CANDIDATE_WINDOW_MS: Long = 60_000L
     const val CROSS_CHANNEL_WINDOW_MS: Long = 120_000L
 
+    /**
+     * Wallet channels where same-business-channel NOTIFICATION <-> ACCESSIBILITY captures
+     * may silently L3-merge without a shared external trade number.
+     */
+    val WALLET_DUAL_CAPTURE_CHANNELS: Set<SourceChannel> = setOf(
+        SourceChannel.WECHAT_PAY,
+        SourceChannel.ALIPAY
+    )
+
+    /**
+     * Newly enabled shopping/delivery/UnionPay dual-capture channels.
+     * Same-business-channel NOTIFICATION <-> ACCESSIBILITY captures without a matching
+     * external trade number MUST route to POSSIBLE_DUPLICATE review instead of silent L3 merge
+     * so two distinct same-amount orders are never swallowed.
+     */
+    val STRICT_DUAL_CAPTURE_CHANNELS: Set<SourceChannel> = setOf(
+        SourceChannel.UNIONPAY,
+        SourceChannel.MEITUAN,
+        SourceChannel.JD,
+        SourceChannel.PDD,
+        SourceChannel.DOUYIN,
+        SourceChannel.TAOBAO,
+        SourceChannel.ECOMMERCE
+    )
+
     private val ALLOWED_CROSS_BUSINESS_PAIRS: Set<Pair<SourceChannel, SourceChannel>> = buildSet {
         fun link(a: SourceChannel, b: SourceChannel) {
             add(a to b)
@@ -173,12 +198,23 @@ object DedupDecisionEngine {
             CaptureChannel.ACCESSIBILITY -> SourceType.ACCESSIBILITY
         }
         val sameSourceWeakMatches = activeRecords.filter { existing ->
+            val crossCaptureStrictMatch = incoming.sourceChannel in STRICT_DUAL_CAPTURE_CHANNELS &&
+                existing.sourceType != incomingSourceType &&
+                (existing.sourceType == SourceType.NOTIFICATION || existing.sourceType == SourceType.ACCESSIBILITY)
             existing.sourceChannel == incoming.sourceChannel &&
-                (existing.sourceType == incomingSourceType || existing.sourceType == SourceType.MERGED) &&
+                (existing.sourceType == incomingSourceType ||
+                    existing.sourceType == SourceType.MERGED ||
+                    crossCaptureStrictMatch) &&
                 existing.type == incoming.type &&
                 existing.originalAmountMinor == incoming.originalAmountMinor &&
                 existing.originalCurrency == incoming.originalCurrency &&
-                existing.merchantNormalized.equals(incoming.merchantNormalized, ignoreCase = true) &&
+                (if (crossCaptureStrictMatch) {
+                    existing.merchantNormalized.equals(incoming.merchantNormalized, ignoreCase = true) ||
+                        MerchantNormalizer.isGeneric(existing.merchantNormalized) ||
+                        MerchantNormalizer.isGeneric(incoming.merchantNormalized)
+                } else {
+                    existing.merchantNormalized.equals(incoming.merchantNormalized, ignoreCase = true)
+                }) &&
                 TimeWindowMath.isWithinWindow(
                     existing.occurredAtEpochMs,
                     incoming.occurredAtEpochMs,
@@ -265,7 +301,7 @@ object DedupDecisionEngine {
             return false
         }
         if (existingSourceChannel == incomingSourceChannel) {
-            if (existingSourceChannel != SourceChannel.WECHAT_PAY && existingSourceChannel != SourceChannel.ALIPAY) {
+            if (existingSourceChannel !in WALLET_DUAL_CAPTURE_CHANNELS) {
                 return false
             }
             return when (existingSourceType) {

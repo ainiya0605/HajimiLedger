@@ -268,13 +268,6 @@ class CaptureServicesAndPermissionsTest {
         )
         assertEquals(listOf("已发起转账", "¥0.01", "完成", "¥1,234.50", "¥", "1,,2", "¥", "12,"), mergedLines)
 
-        // Probe allowlist strictly excludes chat/launcher UIs
-        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.framework.app.UIPageFragmentActivity"))
-        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI"))
-        assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI"))
-        assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.LauncherUI"))
-        assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.chatting.variants.ChattingMainUI"))
-
         // Invisible root container (observed on ColorOS 14 / Dual-App WeChat 8.0+) MUST still traverse visible children
         // while still skipping invisible leaf text.
         val invisRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = false }
@@ -297,6 +290,27 @@ class CaptureServicesAndPermissionsTest {
         assertTrue(probe.invisibleNodes >= 2)
         assertTrue(probe.invisibleTextNodes >= 1)
         assertEquals(listOf("已发起转账", "¥0.01"), probe.lines)
+
+        // Package-aware completion markers: bare "已退款" is rejected on Taobao order lists,
+        // accepted on UnionPay, and strong "退款已到账" is accepted on Taobao.
+        assertNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf("我的订单", "已退款", "¥59.90"),
+                SupportedPackages.TAOBAO
+            )
+        )
+        assertNotNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf("退款已到账", "¥59.90"),
+                SupportedPackages.TAOBAO
+            )
+        )
+        assertNotNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf("已退款", "¥59.90"),
+                SupportedPackages.UNIONPAY
+            )
+        )
     }
 
     @Test

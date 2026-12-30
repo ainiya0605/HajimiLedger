@@ -233,9 +233,9 @@ fun PermissionHealthScreen(
         PermissionItemCard(
             title = "2. 无障碍服务（推荐，可单独开关）",
             description = if (detectedProfile == AndroidOemProfile.COLOROS) {
-                "仅白名单监听微信/支付宝支付完成页，严格跳过密码框。一加/ColorOS 若退出后自动关闭，请先在上方「应用详情 → 耗电管理」开启「允许完全后台行为」。"
+                "支持微信/支付宝/云闪付及淘宝、天猫、闲鱼、京东、拼多多、美团、饿了么、大众点评、抖音、得物、小红书、唯品会完成页（不含银行 App，避免触发风控）。ColorOS 退出后若自动关闭，请先开启「耗电管理 → 允许完全后台行为」。"
             } else {
-                "仅白名单监听微信/支付宝支付完成页，补齐扫码不弹通知的盲区，严格跳过密码框。"
+                "支持微信/支付宝/云闪付及主流购物/外卖平台完成页（不含银行 App，避免触发风控），严格跳过密码框。"
             },
             granted = health.accessibilityServiceEnabled,
             connectedWarning = health.accessibilityServiceEnabled && !health.accessibilityServiceConnected,
@@ -287,6 +287,33 @@ fun PermissionHealthScreen(
                 )
             }
         )
+
+        // Honest self-check card: Android does not let apps query another app's notification switch.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "支付工具通知自查（Android 系统限制无法代查）",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = "安卓系统不允许第三方 App 查看其他软件的通知开关。为减少漏记，建议手动确认以下提醒已开启：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "• 微信：打开「微信支付」公众号通知，且系统允许微信显示通知详情（微信 8.0.81+ 已限制无障碍节点读取，主要依赖通知通道）。\n" +
+                        "• 银行卡/信用卡：在银行 App 开启免费「动账推送」，或在微信关注银行官方公众号提醒。\n" +
+                        "• 购物/外卖平台：已接入无障碍 + 通知双通道；关通知时停在付款/退款完成页也可识别，开通知更稳。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
 
         val diagLogger = remember(context) {
             (context.applicationContext as? HajimiLedgerApp)?.container?.diagnosticLogger

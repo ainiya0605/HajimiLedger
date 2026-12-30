@@ -9,6 +9,7 @@ import com.hajimiledger.core.model.SourceChannel
 import com.hajimiledger.core.model.SourceType
 import com.hajimiledger.core.model.TransactionType
 import com.hajimiledger.core.parser.MerchantNormalizer
+import com.hajimiledger.core.parser.dedup.DedupDecisionEngine
 
 /**
  * Executable, overflow-safe L3 cross-channel linkage & ambiguity rules strictly implementing SPEC.md §4.4.2.
@@ -101,10 +102,11 @@ object CrossChannelLinkagePolicy {
             return false
         }
 
-        // Same business channel: only allowed across distinct capture channels (ACCESSIBILITY <-> NOTIFICATION)
-        // for WeChat Pay or Alipay.
+        // Same business channel: allow silent cross-capture-channel L3 merge only for wallet
+        // channels (shared single source of truth with DedupDecisionEngine). Shopping/delivery/UnionPay
+        // require a matching externalTradeNo (L2) or route to POSSIBLE_DUPLICATE review.
         if (existingSourceChannel == incomingSourceChannel) {
-            if (existingSourceChannel != SourceChannel.WECHAT_PAY && existingSourceChannel != SourceChannel.ALIPAY) {
+            if (existingSourceChannel !in DedupDecisionEngine.WALLET_DUAL_CAPTURE_CHANNELS) {
                 return false
             }
             return when (existingSourceType) {
