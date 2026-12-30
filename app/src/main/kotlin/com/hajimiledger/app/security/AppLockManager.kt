@@ -36,20 +36,21 @@ object AppLockManager {
         return MessageDigest.isEqual(actual, expected)
     }
 
-    fun isBiometricHardwarePresent(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+    fun isBiometricHardwarePresent(context: Context): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@runCatching false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val manager = context.getSystemService(BiometricManager::class.java) ?: return false
+            val manager = context.getSystemService(BiometricManager::class.java) ?: return@runCatching false
             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
             } else {
                 @Suppress("DEPRECATION")
                 manager.canAuthenticate()
             }
-            return status == BiometricManager.BIOMETRIC_SUCCESS
+            status == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
         }
-        return context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
-    }
+    }.getOrDefault(false)
 
     fun promptBiometric(
         activity: Activity,
