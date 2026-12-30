@@ -1,6 +1,7 @@
 package com.hajimiledger.app.di
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import com.hajimiledger.app.capture.CaptureOrchestrator
 import com.hajimiledger.app.data.AppPreferencesStore
@@ -42,7 +43,8 @@ class AppContainer(context: Context) {
             appScope.launch {
                 runCatching { block() }
             }
-        }
+        },
+        burstClockMs = { SystemClock.elapsedRealtime() }
     )
 
     fun initializeOnStartup() {

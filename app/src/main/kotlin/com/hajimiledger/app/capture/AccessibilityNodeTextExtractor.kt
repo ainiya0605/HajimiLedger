@@ -24,6 +24,16 @@ object AccessibilityNodeTextExtractor {
         "到账成功"
     )
 
+    private val NON_HEADER_CONDITIONAL_PHRASES: List<String> = listOf(
+        "支付成功后",
+        "付款成功后",
+        "收款成功后",
+        "支付成功可",
+        "付款成功可",
+        "支付成功即",
+        "付款成功即"
+    )
+
     fun extractPaymentScreenText(root: AccessibilityNodeInfo?): String? {
         if (root == null) return null
         val lines = ArrayList<String>(32)
@@ -31,9 +41,12 @@ object AccessibilityNodeTextExtractor {
         collectVisibleLines(root, depth = 0, visitedCount = visitedCount, out = lines)
         if (lines.isEmpty()) return null
 
-        val joined = lines.joinToString("\n")
-        val hasCompletionCue = COMPLETION_MARKERS.any { joined.contains(it) }
-        return if (hasCompletionCue) joined else null
+        val hasCompletionHeader = lines.any { line ->
+            line.length <= 28 &&
+                COMPLETION_MARKERS.any { line.contains(it) } &&
+                NON_HEADER_CONDITIONAL_PHRASES.none { line.contains(it) }
+        }
+        return if (hasCompletionHeader) lines.joinToString("\n") else null
     }
 
     /**

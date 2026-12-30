@@ -113,6 +113,35 @@ class CaptureServicesAndPermissionsTest {
             nowEpochMs = baseTime + 2_500L + AccessibilitySessionTracker.SAME_CONTENT_REENTRY_GAP_MS
         )
         assertNotEquals("Identical text after quiet gap without leave event must start a new session key", k5, k6)
+
+        // Dynamic ad/banner/countdown text flips on the same receipt page with same marker + primary amount -> SAME key!
+        val alipayRedraw1 = "支付成功 ¥4.50\n开启\n倒计时 09:59\n工行储蓄卡(8601)"
+        val alipayRedraw2 = "支付成功 ¥4.50\n南京\n倒计时 09:58\n限时优惠 ¥2.00"
+        val ak1 = t2.resolveCompletionSessionKey(
+            SupportedPackages.ALIPAY,
+            "MiniProgramUI",
+            windowId = 22,
+            completionText = alipayRedraw1,
+            nowEpochMs = baseTime + 20_000L
+        )
+        val ak2 = t2.resolveCompletionSessionKey(
+            SupportedPackages.ALIPAY,
+            "MiniProgramUI",
+            windowId = 22,
+            completionText = alipayRedraw2,
+            nowEpochMs = baseTime + 21_000L
+        )
+        assertEquals("Dynamic banner/countdown flips on the same completion screen must reuse session key", ak1, ak2)
+
+        // Clock rollback must NOT extend an existing completion session indefinitely
+        val akRollback = t2.resolveCompletionSessionKey(
+            SupportedPackages.ALIPAY,
+            "MiniProgramUI",
+            windowId = 22,
+            completionText = alipayRedraw2,
+            nowEpochMs = baseTime + 20_500L
+        )
+        assertNotEquals("Clock rollback must start a fresh session key", ak2, akRollback)
     }
 
     @Test
@@ -165,6 +194,15 @@ class CaptureServicesAndPermissionsTest {
         }
         Shadows.shadowOf(chatRoot).addChild(chatMsg)
         assertNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(chatRoot))
+
+        // Conditional promo text ("支付成功后可领取...") must NOT trigger completion extraction
+        val promoRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = true }
+        val promoMsg = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "支付成功后可领取¥5.00券"
+        }
+        Shadows.shadowOf(promoRoot).addChild(promoMsg)
+        assertNull(AccessibilityNodeTextExtractor.extractPaymentScreenText(promoRoot))
     }
 
     @Test
@@ -303,6 +341,7 @@ class CaptureServicesAndPermissionsTest {
         assertEquals(AndroidOemProfile.ONEUI, AndroidOemProfile.detect("samsung", "samsung"))
         assertEquals(AndroidOemProfile.GENERIC_ANDROID, AndroidOemProfile.detect("Google", "google"))
         assertEquals(AndroidOemProfile.GENERIC_ANDROID, AndroidOemProfile.detect("Sony", "Sony"))
+        assertTrue(AndroidOemProfile.COLOROS.keepAliveGuide.contains("允许完全后台行为"))
     }
 
     private fun buildSbn(

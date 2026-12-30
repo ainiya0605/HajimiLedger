@@ -230,7 +230,11 @@ fun PermissionHealthScreen(
 
         PermissionItemCard(
             title = "2. 无障碍服务（推荐，可单独开关）",
-            description = "仅白名单监听微信/支付宝支付完成页，补齐扫码不弹通知的盲区，严格跳过密码框。",
+            description = if (detectedProfile == AndroidOemProfile.COLOROS) {
+                "仅白名单监听微信/支付宝支付完成页，严格跳过密码框。一加/ColorOS 若退出后自动关闭，请先在上方「应用详情 → 耗电管理」开启「允许完全后台行为」。"
+            } else {
+                "仅白名单监听微信/支付宝支付完成页，补齐扫码不弹通知的盲区，严格跳过密码框。"
+            },
             granted = health.accessibilityServiceEnabled,
             actionLabel = "前往开启",
             onAction = {

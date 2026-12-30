@@ -45,6 +45,45 @@ internal object RuleExtractHelpers {
 
     fun extractLabeledMerchant(text: String): String? =
         MERCHANT_LABEL_REGEX.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+    private val COMMON_UI_IGNORE_TOKENS: Set<String> = setOf(
+        "支付成功", "付款成功", "收款成功", "退款成功", "交易成功", "到账成功",
+        "已支付", "已付款", "已退款", "已完成", "完成", "确定", "取消", "关闭",
+        "返回", "我知道了", "好的", "开启", "立即开启", "暂不开启", "去开启",
+        "立即使用", "去使用", "查看", "查看详情", "查看账单", "账单详情", "订单详情",
+        "去查看", "领取", "立即领取", "分享", "评价", "立即评价", "客服", "更多",
+        "推荐", "广告", "免密支付", "支付宝", "微信支付", "微信", "商家", "商品",
+        "付款方式", "支付方式", "扣款方式", "订单", "账单", "券", "红包", "待使用"
+    )
+
+    private val UI_NOISE_SUBSTRINGS: List<String> = listOf(
+        "支付成功", "付款成功", "收款成功", "退款成功", "交易成功", "到账成功",
+        "已支付", "已付款", "已退款", "付款方式", "支付方式", "扣款方式", "扣款账户",
+        "交易单号", "订单号", "订单编号", "流水号", "商户单号", "交易时间", "付款时间",
+        "免密", "优惠", "折扣", "立减", "红包", "卡券", "代金券", "团购券", "已抵扣",
+        "余额", "花呗", "储蓄卡", "信用卡", "借记卡", "银行卡", "自动扣款", "付款给",
+        "立即", "前往", "点击", "查看", "详情", "活动", "广告", "推荐", "客服",
+        "评价", "领取", "分享", "待使用", "账单", "订单"
+    )
+
+    private val MONEY_OR_PRICE_LINE_REGEX = Regex("[¥￥$€£₩]|\\d\\s*元")
+    private val NON_MERCHANT_NUMERIC_LINE_REGEX = Regex("^[\\d.,:/\\-+\\s年月日时分秒]+$")
+    private val STANDALONE_CITY_SHORT_REGEX = Regex(
+        "^(?:北京|上海|天津|重庆|广州|深圳|成都|杭州|武汉|西安|南京|苏州|郑州|长沙|沈阳|青岛|宁波|东莞|无锡|佛山|合肥|福州|厦门|济南|哈尔滨|长春|大连|昆明|贵阳|南宁|南昌|太原|石家庄|兰州|海口|乌鲁木齐|呼和浩特|银川|西宁|拉萨|珠海|常州|温州|泉州|嘉兴|徐州|烟台|惠州)$"
+    )
+
+    fun extractSafeReceiptMerchant(text: String): String? {
+        return text.lines()
+            .map { it.trim() }
+            .firstOrNull { line ->
+                line.length in 2..36 &&
+                    line !in COMMON_UI_IGNORE_TOKENS &&
+                    !STANDALONE_CITY_SHORT_REGEX.matches(line) &&
+                    !MONEY_OR_PRICE_LINE_REGEX.containsMatchIn(line) &&
+                    !NON_MERCHANT_NUMERIC_LINE_REGEX.matches(line) &&
+                    UI_NOISE_SUBSTRINGS.none { line.contains(it) }
+            }
+    }
 }
 
 class WeChatAccessibilityRule : CaptureRule {
@@ -66,6 +105,7 @@ class WeChatAccessibilityRule : CaptureRule {
         val money = MoneyTextExtractor.extractForeignMoney(combined)
             ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
             ?: return null
+        if (money.amountMinor <= 0L) return null
 
         val bankConfirmedCny = if (money.currency.code != "CNY") {
             MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
@@ -74,7 +114,7 @@ class WeChatAccessibilityRule : CaptureRule {
         }
 
         val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
-            ?: extractLineMerchant(event.text)
+            ?: RuleExtractHelpers.extractSafeReceiptMerchant(event.text)
             ?: "微信支付"
         val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "微信支付" }
         val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
@@ -95,22 +135,6 @@ class WeChatAccessibilityRule : CaptureRule {
             occurredAtEpochMs = event.occurredAtEpochMs,
             matchedRuleId = ruleId
         )
-    }
-
-    private fun extractLineMerchant(text: String): String? {
-        val ignoreTokens = setOf("支付成功", "付款成功", "完成", "收款成功", "退款成功", "微信支付", "查看详情", "立即评价")
-        return text.lines()
-            .map { it.trim() }
-            .firstOrNull { line ->
-                line.length in 2..36 &&
-                    line !in ignoreTokens &&
-                    !line.startsWith("¥") &&
-                    !line.startsWith("￥") &&
-                    !line.startsWith("$") &&
-                    !line.contains("支付方式") &&
-                    !line.contains("交易单号") &&
-                    !line.matches(Regex("^[\\d.,\\s]+$"))
-            }
     }
 }
 
@@ -152,6 +176,7 @@ class WeChatNotificationRule : CaptureRule {
         val money = MoneyTextExtractor.extractForeignMoney(combined)
             ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
             ?: return null
+        if (money.amountMinor <= 0L) return null
         val bankConfirmedCny = if (money.currency.code != "CNY") {
             MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
         } else {

@@ -214,6 +214,7 @@ class DomesticBankRule : CaptureRule {
         }
 
         val money = MoneyTextExtractor.extractPrimaryCnyMoney(combined) ?: return null
+        if (money.amountMinor <= 0L) return null
         val rawMerchant = extractDomesticMerchant(combined)
         val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { bankName ?: "银行交易" }
         val accountHint = when {

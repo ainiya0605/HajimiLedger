@@ -31,6 +31,7 @@ class UnionPayNotificationRule : CaptureRule {
         val money = MoneyTextExtractor.extractForeignMoney(combined)
             ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
             ?: return null
+        if (money.amountMinor <= 0L) return null
         val bankConfirmedCny = if (money.currency.code != "CNY") {
             MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
         } else {
@@ -85,6 +86,7 @@ class EcommerceNotificationRule : CaptureRule {
         }
 
         val money = MoneyTextExtractor.extractPrimaryCnyMoney(combined) ?: return null
+        if (money.amountMinor <= 0L) return null
         val defaultMerchant = when (sourceChannel) {
             SourceChannel.MEITUAN -> "美团"
             SourceChannel.JD -> "京东"

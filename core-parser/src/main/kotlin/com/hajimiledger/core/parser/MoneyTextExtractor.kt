@@ -19,7 +19,7 @@ object MoneyTextExtractor {
     )
 
     private val DISCOUNT_CLAUSE_REGEX = Regex(
-        "(?:优惠券|立减金|红包|满减|已优惠|优惠|抵扣|立减)\\s*(?:抵扣|减免|优惠)?\\s*[¥￥]?\\s*\\d[\\d,]*(?:\\.\\d{1,2})?\\s*元?"
+        "(?:优惠券|立减金|红包|满减|已优惠|优惠|抵扣|立减|已省|共省|节省)\\s*(?:抵扣|减免|优惠)?\\s*[¥￥]?\\s*\\d[\\d,]*(?:\\.\\d{1,2})?\\s*元?"
     )
 
     private val BANK_CONFIRMED_CNY_REGEX = Regex(
@@ -33,6 +33,23 @@ object MoneyTextExtractor {
 
     private val ACTUAL_PAID_CNY_REGEX = Regex(
         "(?:实付|实际支付|实际付款|实扣|付款金额|支付金额|扣款金额|退款金额|收款金额|到账金额)\\s*[:：]?\\s*(?:人民币|RMB|CNY)?\\s*[¥￥]?\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*元?"
+    )
+
+    private val PAYMENT_SUCCESS_CNY_REGEX = Regex(
+        "(?:支付成功|付款成功|已支付|已付款|收款成功|到账成功|退款成功)(?:[ \\t]*[:：]?[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?|[ \\t]+(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元|\\n[ \\t]*(?:(?:人民币|RMB|CNY)[ \\t]*[¥￥]?|[¥￥])[ \\t]*(\\d[\\d,]*(?:\\.\\d{1,2})?)[ \\t]*元?)"
+    )
+
+    private val COMPLETION_MARKER_LINE_REGEX = Regex(
+        "^(?:支付成功|付款成功|已支付|已付款|收款成功|到账成功|退款成功)"
+    )
+
+    private val STANDALONE_CNY_AMOUNT_REGEX = Regex(
+        "^(?:(?:人民币|RMB|CNY)\\s*[¥￥]?|[¥￥])\\s*(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*元?$|^(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*元$"
+    )
+
+    private val FOREIGN_ZERO_ACTUAL_REGEX = Regex(
+        "(?:实付|实际支付|实际付款|实扣|支付成功|付款成功|已支付|已付款|charged|spent|paid|purchase)\\s*[:：]?\\s*(?:(?:USD|US\\$|\\$|EUR|€|HKD|HK\\$|GBP|£|SGD|S\\$|JPY|KRW|₩)\\s*0(?:\\.0{1,2})?|0(?:\\.0{1,2})?\\s*(?:USD|EUR|HKD|GBP|SGD|JPY|KRW))(?![\\dA-Za-z])",
+        RegexOption.IGNORE_CASE
     )
 
     private val FOREIGN_PREFIX_REGEX = Regex(
@@ -89,18 +106,88 @@ object MoneyTextExtractor {
         return null
     }
 
+    /**
+     * Detects explicit zero-yuan actual payment / voucher redemption receipts (e.g. "实付 ¥0.00",
+     * "支付成功 ¥0.00", or a receipt whose primary amount right beneath "支付成功" is "¥0.00")
+     * so parsers never fall through and mistakenly grab a coupon face value or stale order price.
+     */
+    fun isExplicitZeroAmountPayment(text: String): Boolean {
+        val withoutBalance = stripBalanceClauses(text)
+
+        // Priority 0: Explicit zero foreign-currency charge/payment ("支付成功 $0.00", "charged USD 0.00")
+        if (FOREIGN_ZERO_ACTUAL_REGEX.containsMatchIn(withoutBalance)) {
+            return true
+        }
+
+        // Priority 1: Explicit actual-paid label ("实付 ¥0.00", "实付0元", etc.)
+        ACTUAL_PAID_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1], requirePositive = false)
+            if (minor != null) return minor == 0L
+        }
+
+        // Priority 2: Amount directly attached to payment completion marker ("支付成功 ¥0.00")
+        PAYMENT_SUCCESS_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val rawNum = match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            if (rawNum.isNotEmpty()) {
+                val minor = parseSafe(CurrencySpec.CNY, rawNum, requirePositive = false)
+                if (minor != null) return minor == 0L
+            }
+        }
+
+        // Priority 3: First standalone CNY amount line within 3 lines after a completion marker line
+        val lines = withoutBalance.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        for (idx in lines.indices) {
+            if (!COMPLETION_MARKER_LINE_REGEX.containsMatchIn(lines[idx])) continue
+            val end = minOf(lines.lastIndex, idx + 3)
+            for (nextIdx in (idx + 1)..end) {
+                val candidateLine = lines[nextIdx]
+                if (DISCOUNT_CLAUSE_REGEX.containsMatchIn(candidateLine)) continue
+                val amountMatch = STANDALONE_CNY_AMOUNT_REGEX.matchEntire(candidateLine) ?: continue
+                val rawNum = amountMatch.groupValues[1].ifEmpty { amountMatch.groupValues[2] }
+                val minor = parseSafe(CurrencySpec.CNY, rawNum, requirePositive = false) ?: continue
+                return minor == 0L
+            }
+        }
+
+        return false
+    }
+
     fun extractPrimaryCnyMoney(text: String): ExtractedMoney? {
         val withoutBalance = stripBalanceClauses(text)
-        // Priority 1: Explicit actual-paid amount (ignores coupon/discount amount)
+        val isJpyContext = JPY_SYMBOL_HINT_REGEX.containsMatchIn(withoutBalance)
+
+        // Priority 1: Explicit actual-paid amount (ignores coupon/discount amount and catches 0.00)
         ACTUAL_PAID_CNY_REGEX.find(withoutBalance)?.let { match ->
-            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1])
-            if (minor != null) return ExtractedMoney(minor, CurrencySpec.CNY)
+            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1], requirePositive = false)
+            if (minor != null) {
+                return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+            }
+        }
+
+        // Priority 1b: Amount immediately attached to a payment completion marker (catches "支付成功 ¥0.00" / "支付成功 ¥4.50")
+        PAYMENT_SUCCESS_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val rawNum = match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            if (rawNum.isNotEmpty()) {
+                val currency = if (match.groupValues[2].isEmpty() && isJpyContext && !match.value.contains("元") &&
+                    !match.value.contains("人民币") && !match.value.contains("RMB") && !match.value.contains("CNY")
+                ) {
+                    CurrencySpec.JPY
+                } else {
+                    CurrencySpec.CNY
+                }
+                val minor = parseSafe(currency, rawNum, requirePositive = false)
+                if (minor != null) {
+                    return if (minor > 0L) ExtractedMoney(minor, currency) else null
+                }
+            }
         }
 
         // Priority 2: Strip discount clauses, then extract CNY symbol/元 amount
         val cleaned = withoutBalance.replace(DISCOUNT_CLAUSE_REGEX, " ")
-        val isJpyContext = JPY_SYMBOL_HINT_REGEX.containsMatchIn(cleaned)
-
         for (match in CNY_SYMBOL_REGEX.findAll(cleaned)) {
             val rawNum = match.groupValues[1].ifEmpty {
                 match.groupValues[2].ifEmpty { match.groupValues[3] }
@@ -111,8 +198,10 @@ object MoneyTextExtractor {
             } else {
                 CurrencySpec.CNY
             }
-            val minor = parseSafe(currency, rawNum)
-            if (minor != null) return ExtractedMoney(minor, currency)
+            val minor = parseSafe(currency, rawNum, requirePositive = false)
+            if (minor != null) {
+                return if (minor > 0L) ExtractedMoney(minor, currency) else null
+            }
         }
         return null
     }
@@ -128,8 +217,8 @@ object MoneyTextExtractor {
         else -> null
     }
 
-    private fun parseSafe(currency: CurrencySpec, rawNumber: String): Long? = try {
-        currency.parseMajorToMinor(rawNumber, requirePositive = true)
+    private fun parseSafe(currency: CurrencySpec, rawNumber: String, requirePositive: Boolean = true): Long? = try {
+        currency.parseMajorToMinor(rawNumber, requirePositive = requirePositive)
     } catch (_: RuntimeException) {
         null
     }

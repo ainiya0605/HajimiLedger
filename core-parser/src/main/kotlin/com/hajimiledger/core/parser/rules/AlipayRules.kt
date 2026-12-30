@@ -19,6 +19,17 @@ class AlipayAccessibilityRule : CaptureRule {
 
     override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
         val combined = "${event.title}\n${event.text}"
+        // Avoid mis-parsing Alipay mini-program order/coupon list tabs as completed payments
+        val hasStrongCompletionHeader = combined.contains("支付成功") ||
+            combined.contains("付款成功") ||
+            combined.contains("收款成功") ||
+            combined.contains("退款成功") ||
+            combined.contains("到账成功")
+        if (!hasStrongCompletionHeader &&
+            (combined.contains("我的订单") || combined.contains("全部订单"))
+        ) {
+            return null
+        }
         val type = when {
             combined.contains("退款成功") || combined.contains("已退款") -> TransactionType.REFUND
             combined.contains("收款成功") || combined.contains("到账成功") -> TransactionType.INCOME
@@ -30,6 +41,7 @@ class AlipayAccessibilityRule : CaptureRule {
         val money = MoneyTextExtractor.extractForeignMoney(combined)
             ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
             ?: return null
+        if (money.amountMinor <= 0L) return null
         val bankConfirmedCny = if (money.currency.code != "CNY") {
             MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
         } else {
@@ -37,7 +49,7 @@ class AlipayAccessibilityRule : CaptureRule {
         }
 
         val rawMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
-            ?: extractLineMerchant(event.text)
+            ?: RuleExtractHelpers.extractSafeReceiptMerchant(event.text)
             ?: "支付宝"
         val normalized = MerchantNormalizer.normalize(rawMerchant).ifEmpty { "支付宝" }
         val tradeNo = RuleExtractHelpers.extractTradeNo(combined)
@@ -58,23 +70,6 @@ class AlipayAccessibilityRule : CaptureRule {
             occurredAtEpochMs = event.occurredAtEpochMs,
             matchedRuleId = ruleId
         )
-    }
-
-    private fun extractLineMerchant(text: String): String? {
-        val ignoreTokens = setOf("支付成功", "付款成功", "完成", "收款成功", "退款成功", "支付宝", "账单详情")
-        return text.lines()
-            .map { it.trim() }
-            .firstOrNull { line ->
-                line.length in 2..36 &&
-                    line !in ignoreTokens &&
-                    !line.startsWith("¥") &&
-                    !line.startsWith("￥") &&
-                    !line.startsWith("$") &&
-                    !line.contains("付款方式") &&
-                    !line.contains("支付方式") &&
-                    !line.contains("交易单号") &&
-                    !line.matches(Regex("^[\\d.,\\s]+$"))
-            }
     }
 }
 
@@ -103,6 +98,7 @@ class AlipayNotificationRule : CaptureRule {
         val money = MoneyTextExtractor.extractForeignMoney(combined)
             ?: MoneyTextExtractor.extractPrimaryCnyMoney(combined)
             ?: return null
+        if (money.amountMinor <= 0L) return null
         val bankConfirmedCny = if (money.currency.code != "CNY") {
             MoneyTextExtractor.extractBankConfirmedCnyMinor(combined)
         } else {

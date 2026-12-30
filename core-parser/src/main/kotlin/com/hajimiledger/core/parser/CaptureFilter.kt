@@ -130,6 +130,11 @@ object CaptureFilter {
             }
         }
 
+        // Zero-yuan voucher redemptions / free receipts must never fall back to stale or coupon amounts
+        if (MoneyTextExtractor.isExplicitZeroAmountPayment(combined)) {
+            return "ZERO_AMOUNT_PAYMENT"
+        }
+
         return null
     }
 }

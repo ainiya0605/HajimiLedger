@@ -92,6 +92,9 @@ class AccessibilitySessionTracker {
             windowId != currentWindowId
         val fingerprintChanged = currentCompletionFingerprint != null &&
             currentCompletionFingerprint != fingerprint
+        val clockMovedBackward = currentCompletionFingerprint != null &&
+            lastCompletionEpochMs > 0L &&
+            nowEpochMs < lastCompletionEpochMs
         val idleGapElapsed = currentCompletionFingerprint != null &&
             lastCompletionEpochMs > 0L &&
             (nowEpochMs - lastCompletionEpochMs) >= SAME_CONTENT_REENTRY_GAP_MS
@@ -101,6 +104,7 @@ class AccessibilitySessionTracker {
             classMismatch ||
             windowIdChanged ||
             fingerprintChanged ||
+            clockMovedBackward ||
             idleGapElapsed
         ) {
             return startNewSessionLocked(packageName, normalizedClass, windowId, fingerprint, nowEpochMs)
@@ -145,11 +149,27 @@ class AccessibilitySessionTracker {
         return key
     }
 
+    private val COMPLETION_MARKER_REGEX = Regex("支付成功|付款成功|收款成功|退款成功|已收钱|已付款|到账成功")
+    private val PRIMARY_AMOUNT_REGEX = Regex("[¥￥$€£₩]\\s*\\d[\\d,]*(?:\\.\\d{1,2})?|\\d[\\d,]*(?:\\.\\d{1,2})?\\s*元")
+
     private fun normalizeFingerprint(text: String): String {
-        return text.lineSequence()
+        val nonEmptyLines = text.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .joinToString("|")
+            .toList()
+        if (nonEmptyLines.isEmpty()) return ""
+
+        // Build a compact core signature from the completion marker and primary amount token so
+        // dynamic ad banners, coupon countdowns, or button label flips on the same receipt page
+        // do not mint brand-new session keys and trigger duplicate-review storms.
+        val marker = nonEmptyLines.firstNotNullOfOrNull { COMPLETION_MARKER_REGEX.find(it)?.value }
+        val primaryAmount = nonEmptyLines.firstNotNullOfOrNull {
+            PRIMARY_AMOUNT_REGEX.find(it)?.value?.replace(Regex("\\s+"), "")
+        }
+        if (marker != null && primaryAmount != null) {
+            return "core|$marker|$primaryAmount"
+        }
+        return nonEmptyLines.joinToString("|")
     }
 
     companion object {

@@ -628,4 +628,61 @@ class CaptureParserEngineTest {
             genericCreditCardChat is ParseOutcome.Unmatched
         )
     }
+
+    @Test
+    fun `33 Zero-yuan voucher redemption receipts are filtered instead of falling back to coupon face value`() {
+        val zeroSamples = listOf(
+            acc(SupportedPackages.ALIPAY, "支付成功", "支付成功\n代金券抵扣¥4.50\n实付¥0.00"),
+            acc(SupportedPackages.ALIPAY, "支付成功", "支付成功 ¥0.00\n原价 ¥4.50\n付款方式：工行储蓄卡(8601)"),
+            acc(SupportedPackages.ALIPAY, "支付成功", "支付成功\n某某饮品店\n¥0.00\n券面值 ¥4.50"),
+            notif(SupportedPackages.WECHAT, "微信支付", "微信支付凭证：已支付¥0.00，已使用立减金4.50元"),
+            acc(SupportedPackages.ALIPAY, "支付成功", "支付成功 $0.00\n原价 ¥4.50"),
+            notif("com.android.mms", "Bank Alert", "Your card ending in 1234 was charged $0.00 at CURSOR AI.")
+        )
+        for (sample in zeroSamples) {
+            val outcome = engine.parse(sample)
+            assertTrue("Expected IgnoredByFilter(ZERO_AMOUNT_PAYMENT) for '${sample.text}', got $outcome", outcome is ParseOutcome.IgnoredByFilter)
+            assertEquals("ZERO_AMOUNT_PAYMENT", (outcome as ParseOutcome.IgnoredByFilter).reason)
+        }
+
+        // Negative guard: positive payment with zero discount or zero trailing balance MUST still match!
+        val positiveWithZeroDiscount = assertMatched(
+            acc(SupportedPackages.ALIPAY, "支付成功", "支付成功\n瑞幸咖啡\n¥18.90\n已优惠¥0.00")
+        )
+        assertEquals(1_890L, positiveWithZeroDiscount.originalAmountMinor)
+
+        val bankWithZeroBalance = assertMatched(
+            notif("com.oplus.mms", "95555", "【招商银行】您尾号8848储蓄卡快捷支付支出28.50元，余额0.00元。")
+        )
+        assertEquals(2_850L, bankWithZeroBalance.originalAmountMinor)
+    }
+
+    @Test
+    fun `34 Alipay mini-program receipt filters UI noise merchants and skips order list tabs`() {
+        val noisy = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "支付成功",
+                "开启\n南京\n支付成功 ¥4.50\n付款方式：工行储蓄卡(8601)\n去使用\n¥2.00\n¥21.11"
+            )
+        )
+        assertEquals(450L, noisy.originalAmountMinor)
+        assertEquals("支付宝", noisy.merchantNormalized)
+        assertEquals("工行储蓄卡(8601)", noisy.accountHint)
+
+        val realMerchant = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "支付成功",
+                "支付成功 ¥4.50\n霸王茶姬\n付款方式：工行储蓄卡(8601)\n立即评价"
+            )
+        )
+        assertEquals(450L, realMerchant.originalAmountMinor)
+        assertEquals("霸王茶姬", realMerchant.merchantNormalized)
+
+        val orderListTab = engine.parse(
+            acc(SupportedPackages.ALIPAY, "我的订单", "我的订单\n已付款\n¥21.11\n待收货")
+        )
+        assertTrue("Order list tab without strong completion header must stay Unmatched, got $orderListTab", orderListTab is ParseOutcome.Unmatched)
+    }
 }

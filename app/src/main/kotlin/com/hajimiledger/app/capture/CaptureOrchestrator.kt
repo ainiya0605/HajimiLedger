@@ -8,15 +8,21 @@ import com.hajimiledger.app.data.InteractionMode
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.data.PendingCaptureDraft
 import com.hajimiledger.app.data.TransactionDisplayInfo
+import com.hajimiledger.core.model.CaptureChannel
 import com.hajimiledger.core.model.CaptureStatus
+import com.hajimiledger.core.model.CurrencySpec
 import com.hajimiledger.core.model.ReviewState
+import com.hajimiledger.core.model.TransactionType
 import com.hajimiledger.core.parser.CaptureParserEngine
+import com.hajimiledger.core.parser.MerchantNormalizer
 import com.hajimiledger.core.parser.ParseOutcome
 import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.classify.AccountMatcher
 import com.hajimiledger.core.parser.classify.CategoryClassifier
 import com.hajimiledger.core.parser.dedup.EventDebouncer
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 interface BookingNotifier {
     fun notifyBooked(info: TransactionDisplayInfo, isMergedUpdate: Boolean)
@@ -44,7 +50,11 @@ sealed interface CaptureProcessResult {
 
 /**
  * Single unified capture pipeline connecting L1 EventDebouncer -> CaptureParserEngine ->
- * AccountMatcher/CategoryClassifier -> atomic LedgerRepository ingestion / Mode B floating confirmation.
+ * Accessibility burst guard -> AccountMatcher/CategoryClassifier -> atomic LedgerRepository
+ * ingestion / Mode B floating confirmation.
+ *
+ * Processing is serialized via [processMutex] so rapid concurrent accessibility and notification
+ * events cannot bypass L1/L2 deduplication by querying SQLite before the prior commit lands.
  */
 class CaptureOrchestrator(
     private val repository: LedgerRepository,
@@ -54,16 +64,37 @@ class CaptureOrchestrator(
     private val notifier: BookingNotifier,
     private val floatingPresenter: FloatingConfirmPresenter,
     private val canDrawOverlays: () -> Boolean,
-    private val launchAsync: (suspend () -> Unit) -> Unit
+    private val launchAsync: (suspend () -> Unit) -> Unit,
+    private val accessibilityBurstWindowMs: Long = DEFAULT_ACCESSIBILITY_BURST_WINDOW_MS,
+    private val burstClockMs: (RawCaptureEvent) -> Long = { it.occurredAtEpochMs }
 ) {
-    suspend fun process(event: RawCaptureEvent): CaptureProcessResult {
+    private val processMutex = Mutex()
+    private val burstStateLock = Any()
+    private var nextInFlightToken: Long = 0L
+    private val recentAccessibilityCommits = LinkedHashMap<AccessibilityBurstKey, AccessibilityBurstEntry>()
+    private val inFlightAccessibilityBursts = LinkedHashMap<Long, Pair<AccessibilityBurstKey, AccessibilityBurstEntry>>()
+
+    private data class AccessibilityBurstKey(
+        val packageName: String,
+        val type: TransactionType,
+        val currency: CurrencySpec,
+        val amountMinor: Long
+    )
+
+    private data class AccessibilityBurstEntry(
+        val recordedAtMs: Long,
+        val merchantNormalized: String,
+        val externalTradeNo: String?
+    )
+
+    suspend fun process(event: RawCaptureEvent): CaptureProcessResult = processMutex.withLock {
         val prefs = preferencesStore.preferencesFlow.first()
         if (!prefs.autoCaptureEnabled) {
-            return CaptureProcessResult.Disabled
+            return@withLock CaptureProcessResult.Disabled
         }
 
         if (debouncer.shouldDrop(event)) {
-            return CaptureProcessResult.Debounced
+            return@withLock CaptureProcessResult.Debounced
         }
 
         val parseOutcome = parserEngine.parse(event)
@@ -81,7 +112,7 @@ class CaptureOrchestrator(
                         reason = parseOutcome.reason
                     )
                 }
-                return CaptureProcessResult.IgnoredByFilter(parseOutcome.reason, logged = shouldLog)
+                return@withLock CaptureProcessResult.IgnoredByFilter(parseOutcome.reason, logged = shouldLog)
             }
             is ParseOutcome.Unmatched -> {
                 repository.recordCaptureLog(
@@ -92,9 +123,35 @@ class CaptureOrchestrator(
                     status = CaptureStatus.PARSE_FAILED,
                     reason = parseOutcome.reason
                 )
-                return CaptureProcessResult.Unmatched(parseOutcome.reason)
+                return@withLock CaptureProcessResult.Unmatched(parseOutcome.reason)
             }
             is ParseOutcome.Matched -> parseOutcome.candidate
+        }
+
+        // Collapse rapid Accessibility redraw bursts with the same (package, type, currency, amount)
+        // when neither side proves a distinct purchase via conflicting trade numbers or conflicting
+        // specific merchants. NOTIFICATION events deliberately bypass this guard so real payment/bank
+        // pushes still enrich via L3.
+        val accBurstKey = if (event.channel == CaptureChannel.ACCESSIBILITY) {
+            AccessibilityBurstKey(
+                packageName = event.packageName,
+                type = candidate.type,
+                currency = candidate.originalCurrency,
+                amountMinor = candidate.originalAmountMinor
+            )
+        } else {
+            null
+        }
+        val burstNowMs = burstClockMs(event)
+        if (accBurstKey != null &&
+            shouldSuppressAccessibilityBurst(
+                key = accBurstKey,
+                nowMs = burstNowMs,
+                incomingMerchant = candidate.merchantNormalized,
+                incomingTradeNo = candidate.externalTradeNo
+            )
+        ) {
+            return@withLock CaptureProcessResult.Debounced
         }
 
         // Cold-boot safety: ensure categories, accounts, and default rates are seeded before booking
@@ -105,7 +162,7 @@ class CaptureOrchestrator(
             accountHint = candidate.accountHint,
             sourceChannel = candidate.sourceChannel,
             activeAccounts = activeAccounts
-        ) ?: return CaptureProcessResult.Unmatched("NO_ACTIVE_ACCOUNTS")
+        ) ?: return@withLock CaptureProcessResult.Unmatched("NO_ACTIVE_ACCOUNTS")
 
         val categories = repository.getAllCategoryDescriptors()
         val learnedRules = repository.getLearnedCategoryRuleMap()
@@ -127,7 +184,7 @@ class CaptureOrchestrator(
                 accountMatch = accountMatch,
                 categoryId = categoryId
             )
-            return when (preview) {
+            return@withLock when (preview) {
                 is AutoCapturePreview.SkipDuplicate -> {
                     val result = if (preview.isDeletedTrade) {
                         AutoCommitResult.IgnoredDeletedTrade(preview.existingTransactionId)
@@ -138,22 +195,51 @@ class CaptureOrchestrator(
                 }
                 is AutoCapturePreview.ShowDraft -> {
                     val draft = preview.draft
+                    val inFlightToken = if (accBurstKey != null) {
+                        markAccessibilityBurstInFlight(
+                            key = accBurstKey,
+                            nowMs = burstNowMs,
+                            merchantNormalized = draft.candidate.merchantNormalized,
+                            externalTradeNo = draft.candidate.externalTradeNo
+                        )
+                    } else {
+                        null
+                    }
                     floatingPresenter.enqueue(
                         draft = draft,
                         countdownSeconds = prefs.floatingCountdownSeconds,
                         onConfirm = { confirmation ->
                             launchAsync {
-                                val commit = repository.ingestParsedCandidate(
-                                    candidate = draft.candidate,
-                                    rawEvent = draft.rawEvent,
-                                    accountMatch = draft.accountMatch,
-                                    categoryId = draft.suggestedCategoryId,
-                                    userConfirmation = confirmation
-                                )
-                                dispatchNotificationForCommit(commit, draft.candidate.merchantNormalized, fellBackFromOverlay = false)
+                                try {
+                                    val commit = repository.ingestParsedCandidate(
+                                        candidate = draft.candidate,
+                                        rawEvent = draft.rawEvent,
+                                        accountMatch = draft.accountMatch,
+                                        categoryId = draft.suggestedCategoryId,
+                                        userConfirmation = confirmation
+                                    )
+                                    if (accBurstKey != null &&
+                                        (commit is AutoCommitResult.Booked || commit is AutoCommitResult.Merged)
+                                    ) {
+                                        recordAccessibilityCommit(
+                                            key = accBurstKey,
+                                            nowMs = burstClockMs(draft.rawEvent),
+                                            merchantNormalized = draft.candidate.merchantNormalized,
+                                            externalTradeNo = draft.candidate.externalTradeNo
+                                        )
+                                    }
+                                    dispatchNotificationForCommit(commit, draft.candidate.merchantNormalized, fellBackFromOverlay = false)
+                                } finally {
+                                    if (inFlightToken != null) {
+                                        clearAccessibilityBurstInFlight(inFlightToken)
+                                    }
+                                }
                             }
                         },
                         onIgnore = {
+                            if (inFlightToken != null) {
+                                clearAccessibilityBurstInFlight(inFlightToken)
+                            }
                             launchAsync {
                                 repository.recordCaptureLog(
                                     channel = draft.rawEvent.channel,
@@ -180,8 +266,141 @@ class CaptureOrchestrator(
             accountMatch = accountMatch,
             categoryId = categoryId
         )
+        if (accBurstKey != null &&
+            (commitResult is AutoCommitResult.Booked || commitResult is AutoCommitResult.Merged)
+        ) {
+            recordAccessibilityCommit(
+                key = accBurstKey,
+                nowMs = burstNowMs,
+                merchantNormalized = candidate.merchantNormalized,
+                externalTradeNo = candidate.externalTradeNo
+            )
+        }
         dispatchNotificationForCommit(commitResult, candidate.merchantNormalized, fellBackFromOverlay = fellBack)
-        return CaptureProcessResult.Committed(commitResult, fellBackFromOverlay = fellBack)
+        CaptureProcessResult.Committed(commitResult, fellBackFromOverlay = fellBack)
+    }
+
+    private fun shouldSuppressAccessibilityBurst(
+        key: AccessibilityBurstKey,
+        nowMs: Long,
+        incomingMerchant: String,
+        incomingTradeNo: String?
+    ): Boolean {
+        synchronized(burstStateLock) {
+            pruneMapLocked(recentAccessibilityCommits, nowMs, accessibilityBurstWindowMs)
+            pruneInFlightLocked(nowMs, IN_FLIGHT_POPUP_TTL_MS)
+
+            val hasMatchingInFlight = inFlightAccessibilityBursts.values.any { (entryKey, entry) ->
+                entryKey == key && isSameBurstPurchase(entry, incomingMerchant, incomingTradeNo)
+            }
+            if (hasMatchingInFlight) {
+                return true
+            }
+            val committed = recentAccessibilityCommits[key] ?: return false
+            val elapsed = nowMs - committed.recordedAtMs
+            if (elapsed < 0L || elapsed >= accessibilityBurstWindowMs) {
+                return false
+            }
+            return isSameBurstPurchase(committed, incomingMerchant, incomingTradeNo)
+        }
+    }
+
+    private fun isSameBurstPurchase(
+        existing: AccessibilityBurstEntry,
+        incomingMerchant: String,
+        incomingTradeNo: String?
+    ): Boolean {
+        // Conflicting non-null trade numbers prove two distinct transactions.
+        if (existing.externalTradeNo != null && incomingTradeNo != null &&
+            existing.externalTradeNo != incomingTradeNo
+        ) {
+            return false
+        }
+        // Conflicting specific (non-generic) merchants prove two distinct transactions.
+        val existingGeneric = MerchantNormalizer.isGeneric(existing.merchantNormalized)
+        val incomingGeneric = MerchantNormalizer.isGeneric(incomingMerchant)
+        if (!existingGeneric && !incomingGeneric &&
+            !existing.merchantNormalized.equals(incomingMerchant, ignoreCase = true)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun markAccessibilityBurstInFlight(
+        key: AccessibilityBurstKey,
+        nowMs: Long,
+        merchantNormalized: String,
+        externalTradeNo: String?
+    ): Long {
+        synchronized(burstStateLock) {
+            pruneInFlightLocked(nowMs, IN_FLIGHT_POPUP_TTL_MS)
+            val token = ++nextInFlightToken
+            inFlightAccessibilityBursts[token] = key to AccessibilityBurstEntry(nowMs, merchantNormalized, externalTradeNo)
+            while (inFlightAccessibilityBursts.size > MAX_ACCESSIBILITY_BURST_ENTRIES) {
+                val oldest = inFlightAccessibilityBursts.entries.first().key
+                inFlightAccessibilityBursts.remove(oldest)
+            }
+            return token
+        }
+    }
+
+    private fun clearAccessibilityBurstInFlight(token: Long) {
+        synchronized(burstStateLock) {
+            inFlightAccessibilityBursts.remove(token)
+        }
+    }
+
+    private fun pruneInFlightLocked(nowMs: Long, windowMs: Long) {
+        val it = inFlightAccessibilityBursts.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next().value.second
+            val elapsed = nowMs - entry.recordedAtMs
+            if (elapsed < 0L || elapsed >= windowMs) {
+                it.remove()
+            }
+        }
+    }
+
+    private fun recordAccessibilityCommit(
+        key: AccessibilityBurstKey,
+        nowMs: Long,
+        merchantNormalized: String,
+        externalTradeNo: String?
+    ) {
+        synchronized(burstStateLock) {
+            pruneMapLocked(recentAccessibilityCommits, nowMs, accessibilityBurstWindowMs)
+            recentAccessibilityCommits[key] = AccessibilityBurstEntry(nowMs, merchantNormalized, externalTradeNo)
+            trimMapLocked(recentAccessibilityCommits)
+        }
+    }
+
+    private fun pruneMapLocked(
+        map: LinkedHashMap<AccessibilityBurstKey, AccessibilityBurstEntry>,
+        nowMs: Long,
+        windowMs: Long
+    ) {
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            val elapsed = nowMs - entry.value.recordedAtMs
+            if (elapsed < 0L || elapsed >= windowMs) {
+                it.remove()
+            }
+        }
+    }
+
+    private fun trimMapLocked(map: LinkedHashMap<AccessibilityBurstKey, AccessibilityBurstEntry>) {
+        while (map.size > MAX_ACCESSIBILITY_BURST_ENTRIES) {
+            val oldest = map.entries.first().key
+            map.remove(oldest)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_ACCESSIBILITY_BURST_WINDOW_MS: Long = 20_000L
+        private const val IN_FLIGHT_POPUP_TTL_MS: Long = 120_000L
+        private const val MAX_ACCESSIBILITY_BURST_ENTRIES: Int = 128
     }
 
     private suspend fun dispatchNotificationForCommit(

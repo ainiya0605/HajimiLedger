@@ -12,7 +12,7 @@ enum class AndroidOemProfile(
         shortLabel = "一加/OPPO",
         title = "一加 / OPPO / realme（ColorOS）",
         restrictedSettingsGuide = "若通知使用权或无障碍呈灰色：点下方「应用详情」→ 右上角「⋮」→「允许受限设置」，验证锁屏密码后再返回开启。",
-        keepAliveGuide = "应用详情 → 耗电管理 → 开启「允许自启动」与「允许完全后台行为」；并在最近任务卡片右上角「⋮」点「锁定」。"
+        keepAliveGuide = "①（关键！防止退出应用后无障碍自动关闭）设置 → 应用 → 基米记米 → 耗电管理 → 开启「允许完全后台行为」与「允许自启动」；② 在最近任务卡片右上角「⋮」点「锁定」；③ 下方开启「忽略电池优化」。"
     ),
     HYPEROS(
         shortLabel = "小米/红米",

@@ -139,6 +139,7 @@ fun LedgerHomeScreen(
     var activeFilter by remember { mutableStateOf(LedgerFilter.ALL) }
     var showPrivacyInfo by remember { mutableStateOf(false) }
     var showNetExpenseInfo by remember { mutableStateOf(false) }
+    var pendingClearReviewIds by remember { mutableStateOf<List<Long>?>(null) }
     var mergePickerSource by remember { mutableStateOf<TransactionEntity?>(null) }
     var mergePickerCandidates by remember { mutableStateOf<List<TransactionEntity>>(emptyList()) }
 
@@ -344,12 +345,29 @@ fun LedgerHomeScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "待核对账单（${needsReview.size} 笔）",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = hajimiColors.onWarningContainer
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "待核对账单（${needsReview.size} 笔）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = hajimiColors.onWarningContainer
+                            )
+                            if (needsReview.size > 1) {
+                                TextButton(
+                                    onClick = { pendingClearReviewIds = needsReview.map { it.id } },
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                ) {
+                                    Text(
+                                        text = "清空全部",
+                                        color = hajimiColors.onWarningContainer
+                                    )
+                                }
+                            }
+                        }
                         for (itemTx in needsReview.take(3)) {
                             val origCurr = CurrencySpec.of(itemTx.originalCurrency)
                             val reasonText = when (itemTx.reviewReason) {
@@ -649,6 +667,37 @@ fun LedgerHomeScreen(
             },
             confirmButton = {
                 Button(onClick = { showPrivacyInfo = false }) { Text("知道了") }
+            }
+        )
+    }
+
+    pendingClearReviewIds?.let { snapshotIds ->
+        AlertDialog(
+            onDismissRequest = { pendingClearReviewIds = null },
+            title = { Text("清空全部待核对账单？") },
+            text = {
+                Text(
+                    text = "将一次性删除所选的 ${snapshotIds.size} 笔待核对账单（常见于重复识别记录），不会影响已确认的正式账单。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = snapshotIds.isNotEmpty(),
+                    onClick = {
+                        pendingClearReviewIds = null
+                        scope.launch {
+                            runCatching { repository.softDeleteTransactions(snapshotIds) }
+                                .onSuccess { deleted -> onShowMessage("已清空 $deleted 笔待核对账单") }
+                                .onFailure { onShowMessage(it.message ?: "清空失败") }
+                        }
+                    }
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearReviewIds = null }) { Text("取消") }
             }
         )
     }
