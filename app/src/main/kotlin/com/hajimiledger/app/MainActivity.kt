@@ -1,6 +1,8 @@
 package com.hajimiledger.app
 
+import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +28,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,6 +46,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.interaction.BookingNotificationManager
+import com.hajimiledger.app.security.AppLockManager
 import com.hajimiledger.app.ui.AccountsScreen
 import com.hajimiledger.app.ui.AppLockScreen
 import com.hajimiledger.app.ui.LedgerHomeScreen
@@ -70,6 +76,20 @@ class MainActivity : ComponentActivity() {
 
     private var lastStoppedAtMs: Long = 0L
     private var initialLockEvaluated: Boolean = false
+    private var showScreenshotPrompt by mutableStateOf(false)
+    private var currentAllowScreenshot: Boolean = false
+
+    private val screenCaptureCallback: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Activity.ScreenCaptureCallback {
+                if (!currentAllowScreenshot) {
+                    showScreenshotPrompt = true
+                }
+            }
+        } else {
+            null
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +106,9 @@ class MainActivity : ComponentActivity() {
             var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
             var isLocked by remember { mutableStateOf(false) }
 
-            val lockActive = prefs.appLockEnabled && !prefs.appLockPinHash.isNullOrBlank()
+            val lockActive = prefs.appLockEnabled && remember(this@MainActivity) {
+                AppLockManager.isBiometricAvailable(this@MainActivity)
+            }
 
             // Initial cold-start lock check once preferences emit an enabled lock
             LaunchedEffect(lockActive) {
@@ -99,12 +121,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Apply or clear FLAG_SECURE for recents privacy blur/mask
-            LaunchedEffect(prefs.appLockEnabled, prefs.appLockSecureRecents) {
-                if (prefs.appLockEnabled && prefs.appLockSecureRecents) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
+            // Default disallow screenshots & protect recents preview until user opts in via Settings
+            LaunchedEffect(prefs.allowScreenshot) {
+                currentAllowScreenshot = prefs.allowScreenshot
+                if (prefs.allowScreenshot) {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
 
@@ -150,8 +173,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 if (lockActive && isLocked) {
                     AppLockScreen(
-                        pinHash = prefs.appLockPinHash,
-                        useBiometric = prefs.appLockUseBiometric,
                         onUnlocked = { isLocked = false }
                     )
                 } else {
@@ -336,10 +357,59 @@ class MainActivity : ComponentActivity() {
                                     onSaved = showToast
                                 )
                             }
+
+                            if (showScreenshotPrompt) {
+                                AlertDialog(
+                                    onDismissRequest = { showScreenshotPrompt = false },
+                                    title = { Text("当前默认不允许截图") },
+                                    text = {
+                                        Text(
+                                            text = "为保护账本隐私，默认关闭截图功能。是否前往设置开启「允许截图」？",
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = {
+                                                showScreenshotPrompt = false
+                                                selectedTab = 3
+                                                settingsSubPage = SettingsSubPage.OVERVIEW
+                                            }
+                                        ) {
+                                            Text("去设置")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showScreenshotPrompt = false }) {
+                                            Text("暂不")
+                                        }
+                                    }
+                                )
+                            }
                         }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val cb = screenCaptureCallback as? Activity.ScreenCaptureCallback
+            if (cb != null) {
+                runCatching { registerScreenCaptureCallback(mainExecutor, cb) }
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val cb = screenCaptureCallback as? Activity.ScreenCaptureCallback
+            if (cb != null) {
+                runCatching { unregisterScreenCaptureCallback(cb) }
+            }
+        }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

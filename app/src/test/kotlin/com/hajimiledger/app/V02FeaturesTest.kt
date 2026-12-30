@@ -249,19 +249,7 @@ class V02FeaturesTest {
     }
 
     @Test
-    fun `AppLockManager hashes PIN with random salt and verifies securely`() {
-        val hash1 = AppLockManager.hashPin("123456")
-        val hash2 = AppLockManager.hashPin("123456")
-        assertNotEquals(hash1, hash2)
-        assertTrue(AppLockManager.verifyPin("123456", hash1))
-        assertTrue(AppLockManager.verifyPin("123456", hash2))
-        assertFalse(AppLockManager.verifyPin("654321", hash1))
-        assertFalse(AppLockManager.verifyPin("123456", null))
-        assertFalse(AppLockManager.verifyPin("123456", "malformed-hash"))
-    }
-
-    @Test
-    fun `AppPreferencesStore persists v02 tip dismissal and app lock settings`() = runTest {
+    fun `AppPreferencesStore persists v02 tip dismissal, biometric lock, and screenshot switch`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val ds = PreferenceDataStoreFactory.create(
@@ -269,20 +257,20 @@ class V02FeaturesTest {
                 produceFile = { File(tempFolder.root, "v02_prefs.preferences_pb") }
             )
             val store = AppPreferencesStore(ds)
+            val initial = store.preferencesFlow.first()
+            assertFalse(initial.allowScreenshot)
+            assertFalse(initial.appLockEnabled)
+
             store.setBankDiscoveryTipDismissed(true)
             store.setAppLockEnabled(true)
-            store.setAppLockUseBiometric(false)
-            store.setAppLockPinHash("aa:bb")
             store.setAppLockTimeoutMinutes(5)
-            store.setAppLockSecureRecents(false)
+            store.setAllowScreenshot(true)
 
             val prefs = store.preferencesFlow.first()
             assertTrue(prefs.bankDiscoveryTipDismissed)
             assertTrue(prefs.appLockEnabled)
-            assertFalse(prefs.appLockUseBiometric)
-            assertEquals("aa:bb", prefs.appLockPinHash)
             assertEquals(5, prefs.appLockTimeoutMinutes)
-            assertFalse(prefs.appLockSecureRecents)
+            assertTrue(prefs.allowScreenshot)
         } finally {
             scope.cancel()
         }

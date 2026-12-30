@@ -42,10 +42,8 @@ class AppPreferencesStore(
             useDynamicColor = prefs[KEY_USE_DYNAMIC_COLOR] ?: false,
             bankDiscoveryTipDismissed = prefs[KEY_BANK_DISCOVERY_TIP_DISMISSED] ?: false,
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
-            appLockUseBiometric = prefs[KEY_APP_LOCK_USE_BIOMETRIC] ?: true,
-            appLockPinHash = prefs[KEY_APP_LOCK_PIN_HASH]?.takeIf { it.isNotBlank() },
             appLockTimeoutMinutes = lockTimeout,
-            appLockSecureRecents = prefs[KEY_APP_LOCK_SECURE_RECENTS] ?: true
+            allowScreenshot = prefs[KEY_ALLOW_SCREENSHOT] ?: false
         )
     }
 
@@ -81,26 +79,12 @@ class AppPreferencesStore(
         dataStore.edit { it[KEY_APP_LOCK_ENABLED] = enabled }
     }
 
-    suspend fun setAppLockUseBiometric(useBiometric: Boolean) {
-        dataStore.edit { it[KEY_APP_LOCK_USE_BIOMETRIC] = useBiometric }
-    }
-
-    suspend fun setAppLockPinHash(pinHash: String?) {
-        dataStore.edit { prefs ->
-            if (pinHash.isNullOrBlank()) {
-                prefs.remove(KEY_APP_LOCK_PIN_HASH)
-            } else {
-                prefs[KEY_APP_LOCK_PIN_HASH] = pinHash
-            }
-        }
-    }
-
     suspend fun setAppLockTimeoutMinutes(minutes: Int) {
         dataStore.edit { it[KEY_APP_LOCK_TIMEOUT_MINUTES] = minutes.coerceIn(0, 60) }
     }
 
-    suspend fun setAppLockSecureRecents(enabled: Boolean) {
-        dataStore.edit { it[KEY_APP_LOCK_SECURE_RECENTS] = enabled }
+    suspend fun setAllowScreenshot(allow: Boolean) {
+        dataStore.edit { it[KEY_ALLOW_SCREENSHOT] = allow }
     }
 
     companion object {
@@ -111,9 +95,7 @@ class AppPreferencesStore(
         private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         private val KEY_BANK_DISCOVERY_TIP_DISMISSED = booleanPreferencesKey("bank_discovery_tip_dismissed")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
-        private val KEY_APP_LOCK_USE_BIOMETRIC = booleanPreferencesKey("app_lock_use_biometric")
-        private val KEY_APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
         private val KEY_APP_LOCK_TIMEOUT_MINUTES = intPreferencesKey("app_lock_timeout_minutes")
-        private val KEY_APP_LOCK_SECURE_RECENTS = booleanPreferencesKey("app_lock_secure_recents")
+        private val KEY_ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")
     }
 }

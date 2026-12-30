@@ -174,11 +174,9 @@ private fun SettingsOverviewContent(
     val scope = rememberCoroutineScope()
     val hajimiColors = LocalHajimiColors.current
     val prefs by preferencesStore.preferencesFlow.collectAsState(initial = AppPreferences())
-    val biometricAvailable = remember(context) { AppLockManager.isBiometricHardwarePresent(context) }
+    val biometricAvailable = remember(context) { AppLockManager.isBiometricAvailable(context) }
 
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
-    var showSetPinDialog by remember { mutableStateOf(false) }
-    var enableLockAfterPinSet by remember { mutableStateOf(false) }
 
     val cardColors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface
@@ -450,74 +448,69 @@ private fun SettingsOverviewContent(
             }
         }
 
-        // App Lock section (item 11)
+        // Privacy & Biometric App Lock (default disallow screenshot; no local PIN to forget)
         item {
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("隐私与解锁", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("应用锁", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("允许截图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                text = "打开账本时使用本地密码或指纹/面容验证",
+                                text = if (prefs.allowScreenshot) {
+                                    "已允许截屏与多任务界面预览"
+                                } else {
+                                    "默认关闭，防止账本内容被截屏或泄露"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = prefs.appLockEnabled,
-                            onCheckedChange = { wantEnable ->
-                                if (wantEnable && prefs.appLockPinHash == null) {
-                                    enableLockAfterPinSet = true
-                                    showSetPinDialog = true
-                                } else {
-                                    scope.launch { preferencesStore.setAppLockEnabled(wantEnable) }
-                                }
+                            checked = prefs.allowScreenshot,
+                            onCheckedChange = { allow ->
+                                scope.launch { preferencesStore.setAllowScreenshot(allow) }
                             }
                         )
                     }
 
-                    if (prefs.appLockEnabled) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("本地数字密码", style = MaterialTheme.typography.bodyMedium)
-                            TextButton(
-                                onClick = {
-                                    enableLockAfterPinSet = false
-                                    showSetPinDialog = true
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("指纹 / 面容应用锁", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (biometricAvailable) {
+                                    "验证通过后直接进入，失败可改用手机锁屏密码"
+                                } else {
+                                    "请先在系统设置中录入指纹、面容或锁屏密码"
                                 },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("修改密码")
-                            }
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-
-                        if (biometricAvailable) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("指纹 / 面容解锁", style = MaterialTheme.typography.bodyMedium)
-                                Switch(
-                                    checked = prefs.appLockUseBiometric,
-                                    onCheckedChange = { checked ->
-                                        scope.launch { preferencesStore.setAppLockUseBiometric(checked) }
-                                    }
-                                )
+                        Switch(
+                            checked = prefs.appLockEnabled && biometricAvailable,
+                            enabled = biometricAvailable || prefs.appLockEnabled,
+                            onCheckedChange = { wantEnable ->
+                                scope.launch { preferencesStore.setAppLockEnabled(wantEnable) }
                             }
-                        }
+                        )
+                    }
 
+                    if (prefs.appLockEnabled && biometricAvailable) {
                         Text("自动锁定时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(0 to "每次打开", 1 to "1 分钟", 5 to "5 分钟", 15 to "15 分钟").forEach { (mins, label) ->
@@ -527,27 +520,6 @@ private fun SettingsOverviewContent(
                                     label = { Text(label) }
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("最近任务隐私遮罩", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "切换多任务界面时隐藏账本画面",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = prefs.appLockSecureRecents,
-                                onCheckedChange = { checked ->
-                                    scope.launch { preferencesStore.setAppLockSecureRecents(checked) }
-                                }
-                            )
                         }
                     }
                 }
@@ -609,9 +581,9 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.3"
+                    val vName = pkgInfo.versionName ?: "0.2.4"
                     "基米记米 v$vName"
-                }.getOrDefault("基米记米 v0.2.3")
+                }.getOrDefault("基米记米 v0.2.4")
             }
             Column(
                 modifier = Modifier
@@ -674,23 +646,6 @@ private fun SettingsOverviewContent(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRestoreJson = null }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showSetPinDialog) {
-        SetPinDialog(
-            onDismiss = { showSetPinDialog = false },
-            onSavePin = { newPin ->
-                scope.launch {
-                    val hash = AppLockManager.hashPin(newPin)
-                    preferencesStore.setAppLockPinHash(hash)
-                    if (enableLockAfterPinSet) {
-                        preferencesStore.setAppLockEnabled(true)
-                    }
-                    showSetPinDialog = false
-                    onShowMessage("已保存本地数字密码")
-                }
             }
         )
     }
@@ -847,65 +802,6 @@ private fun SettingsListRow(
             modifier = Modifier.size(18.dp)
         )
     }
-}
-
-@Composable
-private fun SetPinDialog(
-    onDismiss: () -> Unit,
-    onSavePin: (String) -> Unit
-) {
-    var pin1 by remember { mutableStateOf("") }
-    var pin2 by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("设置数字密码") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "请设置 4–8 位纯数字密码，仅保存在本机。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = pin1,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) { pin1 = it; error = null } },
-                    label = { Text("输入新密码") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = pin2,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) { pin2 = it; error = null } },
-                    label = { Text("再次输入确认") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    when {
-                        pin1.length < 4 -> error = "密码至少需要 4 位数字"
-                        pin1 != pin2 -> error = "两次输入的密码不一致"
-                        else -> onSavePin(pin1)
-                    }
-                }
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
 }
 
 @Composable

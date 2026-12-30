@@ -37,10 +37,8 @@ data class AppPreferences(
     val useDynamicColor: Boolean = false,
     val bankDiscoveryTipDismissed: Boolean = false,
     val appLockEnabled: Boolean = false,
-    val appLockUseBiometric: Boolean = true,
-    val appLockPinHash: String? = null,
     val appLockTimeoutMinutes: Int = 0,
-    val appLockSecureRecents: Boolean = true
+    val allowScreenshot: Boolean = false
 ) {
     companion object {
         const val MIN_FLOATING_COUNTDOWN_SECONDS: Int = 3

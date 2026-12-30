@@ -7,46 +7,29 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
-import java.security.MessageDigest
-import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Pure offline, zero-dependency App Lock helper:
- * - Local salted SHA-256 PIN verification (works on 100% of Android 8–15 devices)
- * - Optional native Android BiometricPrompt (API 28+, no AndroidX biometric library bloat)
+ * Pure offline, zero-dependency Biometric App Lock helper (API 28+).
+ * - No local app-specific PIN to forget; on Android 11+ (API 30+) falls back to the phone's own
+ *   system lock-screen credential if biometric fails.
+ * - Sets setConfirmationRequired(false) on Android 10+ so successful Face / Fingerprint unlock
+ *   dismisses immediately without forcing an extra tap on a gray "Continue" button.
  */
 object AppLockManager {
 
-    private const val SALT_BYTES: Int = 16
-
-    fun hashPin(pin: String): String {
-        val salt = ByteArray(SALT_BYTES)
-        SecureRandom().nextBytes(salt)
-        val digest = computeDigest(salt, pin)
-        return "${salt.toHex()}:${digest.toHex()}"
-    }
-
-    fun verifyPin(pin: String, storedHash: String?): Boolean {
-        if (storedHash.isNullOrBlank()) return false
-        val parts = storedHash.split(":")
-        if (parts.size != 2) return false
-        val salt = parts[0].fromHexOrNull() ?: return false
-        val expected = parts[1].fromHexOrNull() ?: return false
-        val actual = computeDigest(salt, pin)
-        return MessageDigest.isEqual(actual, expected)
-    }
-
-    fun isBiometricHardwarePresent(context: Context): Boolean = runCatching {
+    fun isBiometricAvailable(context: Context): Boolean = runCatching {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@runCatching false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val manager = context.getSystemService(BiometricManager::class.java) ?: return@runCatching false
-            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
-            } else {
-                @Suppress("DEPRECATION")
-                manager.canAuthenticate()
-            }
-            status == BiometricManager.BIOMETRIC_SUCCESS
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val manager = context.getSystemService(BiometricManager::class.java) ?: return@runCatching false
+            @Suppress("DEPRECATION")
+            manager.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
         } else {
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
         }
@@ -54,61 +37,69 @@ object AppLockManager {
 
     fun promptBiometric(
         activity: Activity,
-        title: String = "验证身份以解锁基米记米",
-        subtitle: String = "使用指纹或面容验证",
+        title: String = "解锁基米记米",
+        subtitle: String = "使用指纹、面容或系统锁屏验证",
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            onError("当前系统版本不支持生物识别，请输入数字密码")
+            onSuccess()
             return
         }
+        val completed = AtomicBoolean(false)
         runCatching {
             val cancellationSignal = CancellationSignal()
-            val prompt = BiometricPrompt.Builder(activity)
+            val builder = BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle(subtitle)
-                .setNegativeButton("改用密码", activity.mainExecutor) { _, _ ->
-                    onError("已切换为密码解锁")
-                }
-                .build()
 
-            prompt.authenticate(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Critical for ColorOS / OnePlus / Pixel Face Unlock:
+                // Jump directly into the app upon recognition without requiring a manual gray "Continue" tap.
+                builder.setConfirmationRequired(false)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                builder.setNegativeButton("取消", activity.mainExecutor) { _, _ ->
+                    if (!completed.get()) {
+                        onError("验证已取消，点击下方按钮重试")
+                    }
+                }
+            }
+
+            builder.build().authenticate(
                 cancellationSignal,
                 activity.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                        onSuccess()
+                        if (completed.compareAndSet(false, true)) {
+                            onSuccess()
+                        }
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                        onError(errString?.toString() ?: "验证已取消")
+                        if (!completed.get()) {
+                            onError(errString?.toString()?.takeIf { it.isNotBlank() } ?: "验证已取消，请重试")
+                        }
                     }
 
                     override fun onAuthenticationFailed() {
-                        onError("未识别，请重试或改用密码")
+                        if (!completed.get()) {
+                            onError("未识别，请重试")
+                        }
                     }
                 }
             )
         }.onFailure { err ->
-            onError(err.message ?: "无法调起生物识别，请改用密码")
-        }
-    }
-
-    private fun computeDigest(salt: ByteArray, pin: String): ByteArray {
-        val md = MessageDigest.getInstance("SHA-256")
-        md.update(salt)
-        return md.digest(pin.toByteArray(Charsets.UTF_8))
-    }
-
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
-    private fun String.fromHexOrNull(): ByteArray? {
-        if (length % 2 != 0) return null
-        return runCatching {
-            ByteArray(length / 2) { idx ->
-                substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            if (!completed.get()) {
+                onError(err.message ?: "无法调起验证，请重试")
             }
-        }.getOrNull()
+        }
     }
 }
