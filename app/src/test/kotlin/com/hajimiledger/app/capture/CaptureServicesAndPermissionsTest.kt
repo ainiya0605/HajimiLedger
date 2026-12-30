@@ -274,6 +274,29 @@ class CaptureServicesAndPermissionsTest {
         assertTrue(LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI"))
         assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.LauncherUI"))
         assertTrue(!LedgerAccessibilityService.isPaymentProbeClass("com.tencent.mm.ui.chatting.variants.ChattingMainUI"))
+
+        // Invisible root container (observed on ColorOS 14 / Dual-App WeChat 8.0+) MUST still traverse visible children
+        // while still skipping invisible leaf text.
+        val invisRoot = AccessibilityNodeInfo.obtain().apply { isVisibleToUser = false }
+        val visHeader = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "已发起转账"
+        }
+        val visAmt = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = true
+            text = "¥0.01"
+        }
+        val invisLeaf = AccessibilityNodeInfo.obtain().apply {
+            isVisibleToUser = false
+            text = "HIDDEN_CHILD"
+        }
+        Shadows.shadowOf(invisRoot).addChild(visHeader)
+        Shadows.shadowOf(invisRoot).addChild(visAmt)
+        Shadows.shadowOf(invisRoot).addChild(invisLeaf)
+        val probe = AccessibilityNodeTextExtractor.probeScreenNodes(invisRoot)
+        assertTrue(probe.invisibleNodes >= 2)
+        assertTrue(probe.invisibleTextNodes >= 1)
+        assertEquals(listOf("已发起转账", "¥0.01"), probe.lines)
     }
 
     @Test

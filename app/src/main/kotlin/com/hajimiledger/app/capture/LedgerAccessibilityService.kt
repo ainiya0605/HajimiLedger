@@ -269,10 +269,12 @@ class LedgerAccessibilityService : AccessibilityService() {
         lastProbeAnyElapsedMs = elapsedMs
         val nodes = probe?.visitedNodes ?: 0
         val pw = probe?.passwordNodesSkipped ?: 0
+        val invis = probe?.invisibleNodes ?: 0
+        val invisTxt = probe?.invisibleTextNodes ?: 0
         val count = probe?.lines?.size ?: 0
         app.container.diagnosticLogger.log(
             "ACC_PROBE",
-            "pkg=$pkg cls=$cls src=$src rootNull=$rootNull nodes=$nodes pw=$pw lines=$count preview=$compactLines"
+            "pkg=$pkg cls=$cls src=$src rootNull=$rootNull nodes=$nodes pw=$pw invis=$invis invisTxt=$invisTxt lines=$count preview=$compactLines"
         )
     }
 

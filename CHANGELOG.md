@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本号（Semantic Versioning）规范。
 
+## [0.3.5] - 2026-12-31
+
+### 修复 ColorOS 14 / 双开微信根节点误判不可见导致扫描为 0 的问题
+- **根因修复**：从真机 `ACC_PROBE` 日志确认，微信 8.0+ 的 `RemittanceUI`、`UIPageFragmentActivity`、`RemittanceDetailUI` 根节点在 ColorOS 14 上返回 `isVisibleToUser = false`，导致之前直接中断遍历（`nodes=0`）。现改为**保留密码框子树严格跳过**与**不可见叶子节点文本不读取**的同时，继续向下遍历不可见容器节点下的可见子文字。
+- **探针补充统计**：`ACC_PROBE` 新增 `invis` / `invisTxt` 计数，以便进一步区分容器误标与子节点本身不可见的情况。
+
 ## [0.3.4] - 2026-12-31
 
 ### 微信 8.0+ 新版支付弹窗适配与精准诊断探针

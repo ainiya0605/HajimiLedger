@@ -12,7 +12,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 object AccessibilityNodeTextExtractor {
     private const val MAX_DEPTH: Int = 24
-    private const val MAX_NODES: Int = 256
+    private const val MAX_NODES: Int = 384
 
     private val COMPLETION_MARKERS: List<String> = listOf(
         "支付成功",
@@ -69,17 +69,21 @@ object AccessibilityNodeTextExtractor {
     data class NodeProbeSnapshot(
         val visitedNodes: Int,
         val passwordNodesSkipped: Int,
+        val invisibleNodes: Int,
+        val invisibleTextNodes: Int,
         val lines: List<String>
     )
 
     fun probeScreenNodes(root: AccessibilityNodeInfo?): NodeProbeSnapshot {
-        if (root == null) return NodeProbeSnapshot(0, 0, emptyList())
+        if (root == null) return NodeProbeSnapshot(0, 0, 0, 0, emptyList())
         val rawLines = ArrayList<String>(32)
-        val counters = IntArray(2) // [0]=visited, [1]=passwordSkipped
+        val counters = IntArray(4) // [0]=visited, [1]=passwordSkipped, [2]=invisibleNodes, [3]=invisibleWithText
         collectVisibleLines(root, depth = 0, counters = counters, out = rawLines)
         return NodeProbeSnapshot(
             visitedNodes = counters[0],
             passwordNodesSkipped = counters[1],
+            invisibleNodes = counters[2],
+            invisibleTextNodes = counters[3],
             lines = mergeSplitCurrencyLines(rawLines)
         )
     }
@@ -162,24 +166,39 @@ object AccessibilityNodeTextExtractor {
         out: MutableList<String>
     ) {
         if (depth > MAX_DEPTH || counters[0] >= MAX_NODES) return
+        counters[0] += 1
         if (node.isPassword) {
             counters[1] += 1
             return
         }
-        if (!node.isVisibleToUser) return
-        counters[0] += 1
 
-        val text = node.text?.toString()?.trim().orEmpty()
-        if (text.isNotEmpty() && (out.isEmpty() || out.last() != text)) {
-            out.add(text)
-        } else {
-            val desc = node.contentDescription?.toString()?.trim().orEmpty()
-            if (desc.isNotEmpty() && (out.isEmpty() || out.last() != desc)) {
-                out.add(desc)
+        // On Android 14 / ColorOS / Dual-App WeChat 8.0+, root and container ViewGroups can report
+        // isVisibleToUser == false while visible child text nodes exist underneath. Always skip
+        // collecting text from invisible nodes, but keep descending through invisible containers.
+        val isVisible = node.isVisibleToUser
+        val childCount = node.childCount
+        if (!isVisible) {
+            counters[2] += 1
+            val rawText = node.text?.toString()?.trim().orEmpty()
+            val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+            if (rawText.isNotEmpty() || rawDesc.isNotEmpty()) {
+                counters[3] += 1
+            }
+            if (depth > 0 && childCount == 0) return
+        }
+
+        if (isVisible) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            if (text.isNotEmpty() && (out.isEmpty() || out.last() != text)) {
+                out.add(text)
+            } else {
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (desc.isNotEmpty() && (out.isEmpty() || out.last() != desc)) {
+                    out.add(desc)
+                }
             }
         }
 
-        val childCount = node.childCount
         for (i in 0 until childCount) {
             if (counters[0] >= MAX_NODES) break
             val child = node.getChild(i) ?: continue
