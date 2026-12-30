@@ -34,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,7 +41,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,12 +60,10 @@ import com.hajimiledger.app.capture.CaptureOrchestrator
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppPreferencesStore
 import com.hajimiledger.app.data.AppThemeStyle
-import com.hajimiledger.app.data.BackgroundScaleMode
 import com.hajimiledger.app.data.InteractionMode
 import com.hajimiledger.app.data.LedgerRepository
 import com.hajimiledger.app.interaction.BookingNotificationManager
 import com.hajimiledger.app.security.AppLockManager
-import com.hajimiledger.app.ui.theme.CustomBackgroundStorage
 import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.LocalHajimiColors
 import com.hajimiledger.app.ui.theme.tabularNums
@@ -77,7 +73,6 @@ import com.hajimiledger.core.model.TransactionType
 import com.hajimiledger.core.parser.CaptureParserEngine
 import java.io.File
 import java.math.BigDecimal
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,30 +180,9 @@ private fun SettingsOverviewContent(
     var showSetPinDialog by remember { mutableStateOf(false) }
     var enableLockAfterPinSet by remember { mutableStateOf(false) }
 
-    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
+        containerColor = MaterialTheme.colorScheme.surface
     )
-
-    // Local image picker (zero storage permissions needed via Android SAF GetContent)
-    val pickWallpaperLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = CustomBackgroundStorage.importFromUriDetailed(
-                context = context,
-                sourceUri = uri,
-                previousPath = prefs.customBackgroundPath
-            )
-            result.onSuccess { savedPath ->
-                preferencesStore.setCustomBackgroundPath(savedPath)
-                onShowMessage("已应用本地自定义背景图（仅保存在本机）")
-            }.onFailure { err ->
-                onShowMessage(err.message ?: "读取图片失败，请选择常见 JPG/PNG/WebP 图片")
-            }
-        }
-    }
 
     // Offline SAF JSON backup export
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -279,29 +253,14 @@ private fun SettingsOverviewContent(
     ) {
         // Unified page header ("设置")
         item {
-            if (hajimiColors.hasCustomBackground) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "设置",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            } else {
-                Text(
-                    text = "设置",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
         }
 
-        // 2×2 Theme Swatch Preview Cards + Local Custom Background Image
+        // 2×2 Theme Swatch Preview Cards
         item {
             Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
                 Column(
@@ -357,91 +316,6 @@ private fun SettingsOverviewContent(
                                 onCheckedChange = { checked ->
                                     scope.launch { preferencesStore.setUseDynamicColor(checked) }
                                 }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Text("自定义背景图片", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "仅保存在本机，无需相册常驻权限",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { pickWallpaperLauncher.launch("image/*") },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(if (prefs.customBackgroundPath == null) "选择本地图片" else "更换背景图")
-                        }
-                        if (prefs.customBackgroundPath != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        CustomBackgroundStorage.clearCustomBackground(context, prefs.customBackgroundPath)
-                                        preferencesStore.setCustomBackgroundPath(null)
-                                        onShowMessage("已恢复默认纯色背景")
-                                    }
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("恢复默认")
-                            }
-                        }
-                    }
-
-                    if (prefs.customBackgroundPath != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (mode in BackgroundScaleMode.entries) {
-                                FilterChip(
-                                    selected = prefs.customBackgroundScaleMode == mode,
-                                    onClick = { scope.launch { preferencesStore.setCustomBackgroundScaleMode(mode) } },
-                                    label = { Text(mode.displayName) }
-                                )
-                            }
-                        }
-
-                        var overlaySlider by remember(prefs.customBackgroundOverlayPercent) {
-                            mutableFloatStateOf(prefs.customBackgroundOverlayPercent.toFloat())
-                        }
-                        Column {
-                            Text(
-                                text = "背景遮罩浓度：${overlaySlider.roundToInt()}%（越低图片越清晰）",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Slider(
-                                value = overlaySlider,
-                                onValueChange = { value -> overlaySlider = value },
-                                onValueChangeFinished = {
-                                    scope.launch {
-                                        preferencesStore.setCustomBackgroundOverlayPercent(overlaySlider.roundToInt())
-                                    }
-                                },
-                                valueRange = AppPreferences.MIN_BG_OVERLAY_PERCENT.toFloat()..AppPreferences.MAX_BG_OVERLAY_PERCENT.toFloat()
-                            )
-                        }
-
-                        var cardOpacitySlider by remember(prefs.customBackgroundCardOpacityPercent) {
-                            mutableFloatStateOf(prefs.customBackgroundCardOpacityPercent.toFloat())
-                        }
-                        Column {
-                            Text(
-                                text = "卡片不透明度：${cardOpacitySlider.roundToInt()}%（越低越能透出图片）",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Slider(
-                                value = cardOpacitySlider,
-                                onValueChange = { value -> cardOpacitySlider = value },
-                                onValueChangeFinished = {
-                                    scope.launch {
-                                        preferencesStore.setCustomBackgroundCardOpacityPercent(cardOpacitySlider.roundToInt())
-                                    }
-                                },
-                                valueRange = AppPreferences.MIN_CARD_OPACITY_PERCENT.toFloat()..AppPreferences.MAX_CARD_OPACITY_PERCENT.toFloat()
                             )
                         }
                     }
@@ -735,9 +609,9 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.2"
+                    val vName = pkgInfo.versionName ?: "0.2.3"
                     "基米记米 v$vName"
-                }.getOrDefault("基米记米 v0.2.2")
+                }.getOrDefault("基米记米 v0.2.3")
             }
             Column(
                 modifier = Modifier
@@ -1048,7 +922,7 @@ private fun ExchangeRatesSubScreen(
     var editingCurrency by remember { mutableStateOf<CurrencySpec?>(null) }
 
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = hajimiColors.cardOpacity)
+        containerColor = MaterialTheme.colorScheme.surface
     )
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1170,7 +1044,7 @@ private fun MerchantRulesSubScreen(
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
 
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = hajimiColors.cardOpacity)
+        containerColor = MaterialTheme.colorScheme.surface
     )
 
     Column(modifier = modifier.fillMaxSize()) {

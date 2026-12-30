@@ -106,9 +106,8 @@ fun StatsScreen(
         }
     }
 
-    val cardContainerAlpha = hajimiColors.cardOpacity
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha)
+        containerColor = MaterialTheme.colorScheme.surface
     )
 
     LazyColumn(
@@ -119,36 +118,16 @@ fun StatsScreen(
     ) {
         // Unified page header ("统计") + separate month switcher row
         item {
-            val headerContent: @Composable () -> Unit = {
-                Column(
-                    modifier = if (hajimiColors.hasCustomBackground) {
-                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    } else {
-                        Modifier
-                    },
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "统计",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    MonthSwitcherRow(
-                        selectedMonth = selectedMonth,
-                        onChangeMonth = onChangeMonth
-                    )
-                }
-            }
-            if (hajimiColors.hasCustomBackground) {
-                androidx.compose.material3.Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = cardContainerAlpha),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    headerContent()
-                }
-            } else {
-                headerContent()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "统计",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                MonthSwitcherRow(
+                    selectedMonth = selectedMonth,
+                    onChangeMonth = onChangeMonth
+                )
             }
         }
 

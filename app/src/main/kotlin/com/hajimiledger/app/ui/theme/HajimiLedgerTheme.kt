@@ -1,10 +1,6 @@
 package com.hajimiledger.app.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -13,25 +9,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppThemeStyle
-import com.hajimiledger.app.data.BackgroundScaleMode
 
 @Immutable
 data class HajimiExtendedColors(
@@ -40,9 +25,7 @@ data class HajimiExtendedColors(
     val neutralAmountText: Color,
     val warningContainer: Color,
     val onWarningContainer: Color,
-    val chartPalette: List<Color>,
-    val hasCustomBackground: Boolean = false,
-    val cardOpacity: Float = 1f
+    val chartPalette: List<Color>
 )
 
 val LocalHajimiColors = staticCompositionLocalOf {
@@ -266,19 +249,9 @@ private val AmoledDarkScheme = darkColorScheme(
 fun HajimiLedgerTheme(
     themeStyle: AppThemeStyle = AppThemeStyle.WARM_CREAM,
     useDynamicColor: Boolean = false,
-    hasCustomBackground: Boolean = false,
-    cardOpacityPercent: Int = AppPreferences.DEFAULT_CARD_OPACITY_PERCENT,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val resolvedCardOpacity = if (hasCustomBackground) {
-        cardOpacityPercent.coerceIn(
-            AppPreferences.MIN_CARD_OPACITY_PERCENT,
-            AppPreferences.MAX_CARD_OPACITY_PERCENT
-        ) / 100f
-    } else {
-        1f
-    }
     val colorScheme = when (themeStyle) {
         AppThemeStyle.WARM_CREAM -> WarmCreamScheme
         AppThemeStyle.MATERIAL_YOU -> {
@@ -302,9 +275,7 @@ fun HajimiLedgerTheme(
             chartPalette = listOf(
                 Color(0xFFC26D3A), Color(0xFFD9902B), Color(0xFF4D8B55),
                 Color(0xFF8C6D62), Color(0xFFC99562), Color(0xFF6B705C)
-            ),
-            hasCustomBackground = hasCustomBackground,
-            cardOpacity = resolvedCardOpacity
+            )
         )
         AppThemeStyle.MATERIAL_YOU -> HajimiExtendedColors(
             expenseText = Color(0xFFB3261E),
@@ -315,9 +286,7 @@ fun HajimiLedgerTheme(
             chartPalette = listOf(
                 Color(0xFF6750A4), Color(0xFF386A20), Color(0xFF0061A4),
                 Color(0xFFB3261E), Color(0xFF7D5260), Color(0xFF006A6A)
-            ),
-            hasCustomBackground = hasCustomBackground,
-            cardOpacity = resolvedCardOpacity
+            )
         )
         AppThemeStyle.MINIMAL_WHITE -> HajimiExtendedColors(
             expenseText = Color(0xFF111827),
@@ -328,9 +297,7 @@ fun HajimiLedgerTheme(
             chartPalette = listOf(
                 Color(0xFF18181B), Color(0xFF059669), Color(0xFF2563EB),
                 Color(0xFFD97706), Color(0xFF6B7280), Color(0xFF0891B2)
-            ),
-            hasCustomBackground = hasCustomBackground,
-            cardOpacity = resolvedCardOpacity
+            )
         )
         AppThemeStyle.AMOLED_DARK -> HajimiExtendedColors(
             expenseText = Color(0xFFFB7185),
@@ -341,9 +308,7 @@ fun HajimiLedgerTheme(
             chartPalette = listOf(
                 Color(0xFF2DD4BF), Color(0xFF60A5FA), Color(0xFFFB7185),
                 Color(0xFFFBBF24), Color(0xFF818CF8), Color(0xFF34D399)
-            ),
-            hasCustomBackground = hasCustomBackground,
-            cardOpacity = resolvedCardOpacity
+            )
         )
     }
 
@@ -353,56 +318,5 @@ fun HajimiLedgerTheme(
             typography = HajimiTypography,
             content = content
         )
-    }
-}
-
-/**
- * Renders the app root background: either the theme's solid background color or the user's
- * locally picked custom wallpaper with a theme-aware readability scrim.
- */
-@Composable
-fun HajimiWallpaperBox(
-    customBackgroundPath: String?,
-    overlayPercent: Int,
-    scaleMode: BackgroundScaleMode = BackgroundScaleMode.FIT,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    var wallpaperBitmap by remember(customBackgroundPath) { mutableStateOf<ImageBitmap?>(null) }
-
-    LaunchedEffect(customBackgroundPath) {
-        wallpaperBitmap = CustomBackgroundStorage.loadBitmapSafely(customBackgroundPath)?.asImageBitmap()
-    }
-
-    val scrimAlpha = (overlayPercent.coerceIn(
-        AppPreferences.MIN_BG_OVERLAY_PERCENT,
-        AppPreferences.MAX_BG_OVERLAY_PERCENT
-    ) / 100f)
-    val contentScale = when (scaleMode) {
-        BackgroundScaleMode.FIT -> ContentScale.Fit
-        BackgroundScaleMode.CROP -> ContentScale.Crop
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        wallpaperBitmap?.let { bmp ->
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = contentScale,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (scrimAlpha > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
-                )
-            }
-        }
-        content()
     }
 }

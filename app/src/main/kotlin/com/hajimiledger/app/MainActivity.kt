@@ -51,7 +51,6 @@ import com.hajimiledger.app.ui.StatsScreen
 import com.hajimiledger.app.ui.TransactionQuickEditDialog
 import com.hajimiledger.app.ui.theme.HajimiIcons
 import com.hajimiledger.app.ui.theme.HajimiLedgerTheme
-import com.hajimiledger.app.ui.theme.HajimiWallpaperBox
 import com.hajimiledger.core.model.TransactionType
 import java.time.YearMonth
 import kotlinx.coroutines.launch
@@ -147,9 +146,7 @@ class MainActivity : ComponentActivity() {
 
             HajimiLedgerTheme(
                 themeStyle = prefs.themeStyle,
-                useDynamicColor = prefs.useDynamicColor,
-                hasCustomBackground = prefs.customBackgroundPath != null,
-                cardOpacityPercent = prefs.customBackgroundCardOpacityPercent
+                useDynamicColor = prefs.useDynamicColor
             ) {
                 if (lockActive && isLocked) {
                     AppLockScreen(
@@ -158,46 +155,39 @@ class MainActivity : ComponentActivity() {
                         onUnlocked = { isLocked = false }
                     )
                 } else {
-                    HajimiWallpaperBox(
-                        customBackgroundPath = prefs.customBackgroundPath,
-                        overlayPercent = prefs.customBackgroundOverlayPercent,
-                        scaleMode = prefs.customBackgroundScaleMode
-                    ) {
-                        Scaffold(
-                            modifier = Modifier.fillMaxSize(),
-                            containerColor = Color.Transparent,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
-                            floatingActionButton = {
-                                if (selectedTab != 3) {
-                                    ExtendedFloatingActionButton(
-                                        onClick = { manualEntryInitialType = TransactionType.EXPENSE },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ) {
-                                        Icon(
-                                            imageVector = HajimiIcons.Plus,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("记一笔")
-                                    }
-                                }
-                            },
-                            bottomBar = {
-                                val navColors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surface.copy(
-                                        alpha = if (prefs.customBackgroundPath != null) 0.92f else 1f
-                                    ),
-                                    tonalElevation = 0.dp
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        floatingActionButton = {
+                            if (selectedTab != 3) {
+                                ExtendedFloatingActionButton(
+                                    onClick = { manualEntryInitialType = TransactionType.EXPENSE },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ) {
+                                    Icon(
+                                        imageVector = HajimiIcons.Plus,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("记一笔")
+                                }
+                            }
+                        },
+                        bottomBar = {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
                                     NavigationBarItem(
                                         selected = selectedTab == 0,
                                         onClick = { selectedTab = 0 },
@@ -347,7 +337,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    }
                 }
             }
         }

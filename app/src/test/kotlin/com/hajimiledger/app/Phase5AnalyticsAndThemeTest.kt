@@ -15,7 +15,6 @@ import com.hajimiledger.app.data.db.ExchangeRateEntity
 import com.hajimiledger.app.data.db.HajimiLedgerDatabase
 import com.hajimiledger.app.data.db.TransactionEntity
 import com.hajimiledger.app.ui.parseSignedAmountInputToMinor
-import com.hajimiledger.app.ui.theme.CustomBackgroundStorage
 import com.hajimiledger.core.model.AccountType
 import com.hajimiledger.core.model.CategoryKind
 import com.hajimiledger.core.model.CurrencySpec
@@ -67,7 +66,7 @@ class Phase5AnalyticsAndThemeTest {
     }
 
     @Test
-    fun `AppPreferencesStore persists all 4 theme styles, dynamic color, custom wallpaper path, and overlay clamping`() = runTest {
+    fun `AppPreferencesStore persists all 4 theme styles and dynamic color`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val ds = PreferenceDataStoreFactory.create(
@@ -79,8 +78,6 @@ class Phase5AnalyticsAndThemeTest {
             val initial = store.preferencesFlow.first()
             assertEquals(AppThemeStyle.WARM_CREAM, initial.themeStyle)
             assertFalse(initial.useDynamicColor)
-            assertNull(initial.customBackgroundPath)
-            assertEquals(AppPreferences.DEFAULT_BG_OVERLAY_PERCENT, initial.customBackgroundOverlayPercent)
 
             for (style in AppThemeStyle.entries) {
                 store.setThemeStyle(style)
@@ -88,74 +85,10 @@ class Phase5AnalyticsAndThemeTest {
             }
 
             store.setUseDynamicColor(true)
-            store.setCustomBackgroundPath("/data/user/0/com.hajimiledger/files/custom_bg_1.jpg")
-            store.setCustomBackgroundOverlayPercent(99)
-            val updated = store.preferencesFlow.first()
-            assertTrue(updated.useDynamicColor)
-            assertEquals("/data/user/0/com.hajimiledger/files/custom_bg_1.jpg", updated.customBackgroundPath)
-            assertEquals(AppPreferences.MAX_BG_OVERLAY_PERCENT, updated.customBackgroundOverlayPercent)
-
-            store.setCustomBackgroundOverlayPercent(-5)
-            store.setCustomBackgroundScaleMode(com.hajimiledger.app.data.BackgroundScaleMode.CROP)
-            store.setCustomBackgroundCardOpacityPercent(10)
-            store.setCustomBackgroundPath(null)
-            val reset = store.preferencesFlow.first()
-            assertEquals(AppPreferences.MIN_BG_OVERLAY_PERCENT, reset.customBackgroundOverlayPercent)
-            assertEquals(com.hajimiledger.app.data.BackgroundScaleMode.CROP, reset.customBackgroundScaleMode)
-            assertEquals(AppPreferences.MIN_CARD_OPACITY_PERCENT, reset.customBackgroundCardOpacityPercent)
-            assertNull(reset.customBackgroundPath)
+            assertTrue(store.preferencesFlow.first().useDynamicColor)
         } finally {
             scope.cancel()
         }
-    }
-
-    @Test
-    fun `CustomBackgroundStorage computes power-of-2 downsampling cleanly for high-res phone photos`() {
-        assertEquals(1, CustomBackgroundStorage.computeInSampleSize(1080, 1920, 1920))
-        assertEquals(2, CustomBackgroundStorage.computeInSampleSize(4000, 3000, 1920))
-        assertEquals(4, CustomBackgroundStorage.computeInSampleSize(8192, 6144, 1920))
-
-        assertEquals(1080 to 1920, CustomBackgroundStorage.computeTargetSize(1080, 1920, 1920))
-        assertEquals(1920 to 1440, CustomBackgroundStorage.computeTargetSize(4000, 3000, 1920))
-    }
-
-    @Test
-    fun `CustomBackgroundStorage importFromUriDetailed handles empty, missing, and valid image URIs cleanly`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-
-        val emptyFile = File(tempFolder.root, "empty.jpg").apply {
-            writeBytes(ByteArray(0))
-        }
-        val emptyRes = CustomBackgroundStorage.importFromUriDetailed(
-            context = context,
-            sourceUri = android.net.Uri.fromFile(emptyFile),
-            previousPath = null
-        )
-        assertTrue(emptyRes.isFailure)
-
-        val missingRes = CustomBackgroundStorage.importFromUriDetailed(
-            context = context,
-            sourceUri = android.net.Uri.fromFile(File(tempFolder.root, "does_not_exist.jpg")),
-            previousPath = null
-        )
-        assertTrue(missingRes.isFailure)
-        assertTrue(missingRes.exceptionOrNull()?.message?.isNotBlank() == true)
-
-        val validPng = File(tempFolder.root, "sample.png").apply {
-            val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
-            outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-            bmp.recycle()
-        }
-        val okRes = CustomBackgroundStorage.importFromUriDetailed(
-            context = context,
-            sourceUri = android.net.Uri.fromFile(validPng),
-            previousPath = null
-        )
-        assertTrue(okRes.isSuccess)
-        val savedFile = File(okRes.getOrThrow())
-        assertTrue(savedFile.exists() && savedFile.length() > 0L)
-        CustomBackgroundStorage.clearCustomBackground(context, savedFile.absolutePath)
-        assertFalse(savedFile.exists())
     }
 
     @Test
