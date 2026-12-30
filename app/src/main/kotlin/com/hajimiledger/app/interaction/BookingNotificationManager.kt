@@ -182,12 +182,7 @@ class BookingNotificationManager(
                 TransactionType.TRANSFER -> ""
             }
             val origFormatted = info.originalCurrency.formatMinor(info.originalAmountMinor)
-            val amountDisplay = if (info.originalCurrency == CurrencySpec.CNY) {
-                "$sign$origFormatted"
-            } else {
-                val cnyFormatted = CurrencySpec.CNY.formatMinor(info.bookedAmountMinor)
-                "$sign$origFormatted (≈$cnyFormatted)"
-            }
+            val amountDisplay = "$sign$origFormatted"
 
             val prefix = when {
                 info.reviewState == ReviewState.NEEDS_REVIEW -> {

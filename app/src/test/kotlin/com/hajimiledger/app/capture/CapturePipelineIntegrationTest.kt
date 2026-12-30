@@ -413,63 +413,68 @@ class CapturePipelineIntegrationTest {
     }
 
     @Test
-    fun `PENDING_USER_INPUT foreign-currency capture log resolves atomically into booked transaction and saves rate`() = runTest {
+    fun `foreign-currency capture books directly in original currency without requiring exchange rate`() = runTest {
         repository.ensureSeeded()
-        // Remove seeded EUR rate to simulate a foreign currency without local reference rate
+        // Even with NO exchange rate rows at all, foreign capture MUST succeed directly in EUR
         database.openHelper.writableDatabase.execSQL("DELETE FROM exchange_rates WHERE currencyCode = 'EUR'")
-        val accounts = repository.getActiveAccountBalances()
-        val defaultAccountId = accounts.first().id
-        val aiCatId = database.categoryDao().findByKindAndName(CategoryKind.EXPENSE.name, "AI与订阅")!!.id
 
-        // Trigger missing-rate EUR capture via bank SMS notification (no CNY equivalent)
         val eurEvent = RawCaptureEvent(
             channel = CaptureChannel.NOTIFICATION,
             packageName = "com.oplus.mms",
             title = "95555",
             text = "【招商银行】您尾号1234信用卡在ANTHROPIC *CLAUDE消费EUR18.50。",
             occurredAtEpochMs = fakeNowMs,
-            sourceInstanceKey = "notif:sms_eur_missing@1"
+            sourceInstanceKey = "notif:sms_eur_direct@1"
         )
         val res = orchestrator.process(eurEvent) as CaptureProcessResult.Committed
-        assertTrue(res.commitResult is AutoCommitResult.PendingUserInput)
-        val pendingLog = database.captureLogDao().findRecentOnce().first { it.status == CaptureStatus.PENDING_USER_INPUT.name }
+        val booked = res.commitResult as AutoCommitResult.Booked
+        val bookedTx = repository.getTransactionById(booked.transactionId)!!
+        assertEquals(CurrencySpec.EUR.code, bookedTx.originalCurrency)
+        assertEquals(1_850L, bookedTx.originalAmountMinor)
+        assertEquals(0L, bookedTx.bookedAmountMinor)
+        assertEquals(0L, bookedTx.accountDeltaMinor)
+        assertEquals(RateSource.NO_CONVERSION.name, bookedTx.rateSource)
+    }
 
-        // User completes missing rate via resolvePendingCaptureLog
-        val eurRateMicros = 7_850_000L // 1 EUR = 7.85 CNY
-        val bookedBaseMinor = com.hajimiledger.core.model.CurrencyConverter.convertToBaseMinor(
-            originalAmountMinor = 1_850L,
-            originalCurrency = CurrencySpec.EUR,
-            exchangeRateMicros = eurRateMicros
+    @Test
+    fun `PENDING_USER_INPUT capture log can still be resolved manually into booked transaction`() = runTest {
+        repository.ensureSeeded()
+        val accounts = repository.getActiveAccountBalances()
+        val defaultAccountId = accounts.first().id
+        val aiCatId = database.categoryDao().findByKindAndName(CategoryKind.EXPENSE.name, "AI与订阅")!!.id
+        val logId = repository.recordCaptureLog(
+            channel = CaptureChannel.NOTIFICATION,
+            packageName = "com.oplus.mms",
+            title = "95555",
+            content = "【招商银行】消费EUR18.50",
+            status = CaptureStatus.PENDING_USER_INPUT,
+            matchedRuleId = "r1",
+            reason = "manual"
         )
         val txId = repository.resolvePendingCaptureLog(
-            logId = pendingLog.id,
+            logId = logId,
             request = ManualTransactionRequest(
                 type = TransactionType.EXPENSE,
                 originalAmountMinor = 1_850L,
                 originalCurrency = CurrencySpec.EUR,
                 accountId = defaultAccountId,
                 categoryId = aiCatId,
-                userConfirmedBaseMinor = bookedBaseMinor,
+                userConfirmedBaseMinor = 14_523L,
                 merchantRaw = "Anthropic Claude",
                 merchantNormalized = "Anthropic Claude",
                 note = "补录欧元订阅",
                 occurredAtEpochMs = fakeNowMs
             ),
-            saveRateToCnyMicros = eurRateMicros
+            saveRateToCnyMicros = null
         )
-
         val bookedTx = repository.getTransactionById(txId)!!
         assertEquals(CurrencySpec.EUR.code, bookedTx.originalCurrency)
-        assertEquals(bookedBaseMinor, bookedTx.bookedAmountMinor)
+        assertEquals(14_523L, bookedTx.bookedAmountMinor)
         assertTrue(bookedTx.isUserEdited)
 
-        val updatedLog = database.captureLogDao().findById(pendingLog.id)!!
+        val updatedLog = database.captureLogDao().findById(logId)!!
         assertEquals(CaptureStatus.BOOKED.name, updatedLog.status)
         assertEquals(txId, updatedLog.transactionId)
-
-        val savedRate = database.exchangeRateDao().findByCurrency(CurrencySpec.EUR.code)
-        assertNotNull(savedRate)
-        assertEquals(eurRateMicros, savedRate!!.rateToCnyMicros)
     }
 
     @Test
@@ -558,19 +563,19 @@ class CapturePipelineIntegrationTest {
         orchestrator.process(secondCharge)
         assertEquals(5, repository.getActiveAccountBalances().size)
 
-        // 4. Foreign-currency alert missing local rate on brand-new card tail 7788 MUST NOT leave an orphan card account
+        // 4. Foreign-currency alert without local rate on new card tail 7788 (different bank name) books directly in EUR and auto-creates the card
         database.openHelper.writableDatabase.execSQL("DELETE FROM exchange_rates WHERE currencyCode = 'EUR'")
-        val eurMissing = RawCaptureEvent(
+        val eurDirect = RawCaptureEvent(
             channel = CaptureChannel.NOTIFICATION,
             packageName = "com.oplus.mms",
-            title = "95555",
-            text = "【招商银行】您尾号7788信用卡在ANTHROPIC *CLAUDE消费EUR18.50。",
+            title = "95588",
+            text = "【工商银行】您尾号7788信用卡在ANTHROPIC *CLAUDE消费EUR18.50。",
             occurredAtEpochMs = fakeNowMs + 120_000L,
-            sourceInstanceKey = "notif:cmb_eur_orphan@1"
+            sourceInstanceKey = "notif:icbc_eur_direct@1"
         )
-        val res4 = orchestrator.process(eurMissing) as CaptureProcessResult.Committed
-        assertTrue(res4.commitResult is AutoCommitResult.PendingUserInput)
-        assertEquals("Missing-rate PendingUserInput MUST NOT auto-create an orphan card account", 5, repository.getActiveAccountBalances().size)
+        val res4 = orchestrator.process(eurDirect) as CaptureProcessResult.Committed
+        assertTrue(res4.commitResult is AutoCommitResult.Booked)
+        assertEquals(6, repository.getActiveAccountBalances().size)
 
         // 5. User-edited transaction MUST block auto-discovery card creation & account overwrite on later bank alert
         val editedTxId = booked.transactionId
@@ -586,7 +591,7 @@ class CapturePipelineIntegrationTest {
         )
         val res5 = orchestrator.process(lateBankNewCard) as CaptureProcessResult.Committed
         assertTrue(res5.commitResult is AutoCommitResult.IgnoredDuplicate)
-        assertEquals("User-edited L3 target MUST NOT auto-create a card account", 5, repository.getActiveAccountBalances().size)
+        assertEquals("User-edited L3 target MUST NOT auto-create a card account", 6, repository.getActiveAccountBalances().size)
         assertEquals(editedAccountBefore, repository.getTransactionById(editedTxId)!!.accountId)
     }
 

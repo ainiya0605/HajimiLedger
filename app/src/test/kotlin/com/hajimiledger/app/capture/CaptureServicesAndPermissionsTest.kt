@@ -220,7 +220,7 @@ class CaptureServicesAndPermissionsTest {
             ),
             isMergedUpdate = false
         )
-        assertEquals("已自动记账 · AI与订阅 -$20.00 (≈¥145.60)", usdTitle)
+        assertEquals("已自动记账 · AI与订阅 -$20.00", usdTitle)
 
         val reviewTitle = BookingNotificationManager.formatNotificationTitle(
             TransactionDisplayInfo(

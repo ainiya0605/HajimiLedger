@@ -123,16 +123,6 @@ fun TransactionQuickEditDialog(
                             )
                         }
 
-                        if (origCurrency != CurrencySpec.CNY) {
-                            OutlinedTextField(
-                                value = bookedCnyInput,
-                                onValueChange = { bookedCnyInput = it },
-                                label = { Text("折合人民币（元，银行实付可改）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
                         OutlinedTextField(
                             value = merchantInput,
                             onValueChange = { merchantInput = it },

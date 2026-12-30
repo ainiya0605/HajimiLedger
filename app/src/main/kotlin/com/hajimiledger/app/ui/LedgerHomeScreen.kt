@@ -281,6 +281,23 @@ fun LedgerHomeScreen(
                         fontWeight = FontWeight.Bold,
                         color = heroColor
                     )
+                    val foreignBalances = remember(transactions) {
+                        LedgerAnalytics.computeForeignBalanceByCurrency(transactions)
+                    }
+                    if (foreignBalances.isNotEmpty()) {
+                        val foreignText = foreignBalances.joinToString(" · ") { (curr, net) ->
+                            when {
+                                net < 0L -> "-${curr.formatMinor(-net)}"
+                                net > 0L -> "+${curr.formatMinor(net)}"
+                                else -> curr.formatMinor(0L)
+                            }
+                        }
+                        Text(
+                            text = "另有外币：$foreignText",
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -520,16 +537,26 @@ fun LedgerHomeScreen(
             }
         } else {
             for ((date, dayList) in groupedByDay) {
-                val dayExpense = dayList.filter { it.type == TransactionType.EXPENSE.name }
-                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
-                val dayRefund = dayList.filter { it.type == TransactionType.REFUND.name }
-                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
-                val dayIncome = dayList.filter { it.type == TransactionType.INCOME.name }
-                    .fold(0L) { acc, tx -> acc + tx.bookedAmountMinor }
+                val dayExpense = dayList.filter { it.type == TransactionType.EXPENSE.name && it.originalCurrency == CurrencySpec.CNY.code }
+                    .fold(0L) { acc, tx -> acc + tx.originalAmountMinor }
+                val dayRefund = dayList.filter { it.type == TransactionType.REFUND.name && it.originalCurrency == CurrencySpec.CNY.code }
+                    .fold(0L) { acc, tx -> acc + tx.originalAmountMinor }
+                val dayIncome = dayList.filter { it.type == TransactionType.INCOME.name && it.originalCurrency == CurrencySpec.CNY.code }
+                    .fold(0L) { acc, tx -> acc + tx.originalAmountMinor }
+                val dayForeignBalances = LedgerAnalytics.computeForeignBalanceByCurrency(dayList)
                 val daySummaryText = buildList {
                     if (dayIncome > 0L) add("收 ${CurrencySpec.CNY.formatMinor(dayIncome)}")
                     if (dayExpense > 0L) add("支 ${CurrencySpec.CNY.formatMinor(dayExpense)}")
                     if (dayRefund > 0L) add("退 ${CurrencySpec.CNY.formatMinor(dayRefund)}")
+                    for ((curr, net) in dayForeignBalances) {
+                        add(
+                            when {
+                                net < 0L -> "-${curr.formatMinor(-net)}"
+                                net > 0L -> "+${curr.formatMinor(net)}"
+                                else -> curr.formatMinor(0L)
+                            }
+                        )
+                    }
                 }.joinToString(" · ")
                 item(key = "day_header_$date") {
                     Row(
@@ -978,14 +1005,6 @@ internal fun TransactionRowCard(
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
-                if (origCurr != CurrencySpec.CNY) {
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text(
-                        text = "≈${CurrencySpec.CNY.formatMinor(tx.bookedAmountMinor)}",
-                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
     }

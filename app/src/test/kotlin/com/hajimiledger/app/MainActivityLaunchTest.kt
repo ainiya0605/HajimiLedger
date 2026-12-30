@@ -50,10 +50,10 @@ class MainActivityLaunchTest {
 
         // Navigate into a Settings sub-page and verify system Back returns to Settings OVERVIEW
         composeRule.onNode(hasScrollAction())
-            .performScrollToNode(hasText("外币参考汇率"))
-        composeRule.onNodeWithText("外币参考汇率").performClick()
+            .performScrollToNode(hasText("商户分类记忆"))
+        composeRule.onNodeWithText("商户分类记忆").performClick()
         composeRule.waitForIdle()
-        assertEquals(SettingsSubPage.EXCHANGE_RATES, composeRule.activity.settingsSubPage)
+        assertEquals(SettingsSubPage.MERCHANT_RULES, composeRule.activity.settingsSubPage)
         composeRule.onNodeWithText("‹ 返回设置").assertIsDisplayed()
         composeRule.runOnUiThread {
             composeRule.activity.onBackPressedDispatcher.onBackPressed()

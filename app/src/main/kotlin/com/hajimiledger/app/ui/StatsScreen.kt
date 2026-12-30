@@ -439,7 +439,7 @@ fun StatsScreen(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
-                                    text = "${item.currency.formatMinor(item.totalOriginalMinor)} (≈${CurrencySpec.CNY.formatMinor(item.totalBookedCnyMinor)})",
+                                    text = item.currency.formatMinor(item.totalOriginalMinor),
                                     style = MaterialTheme.typography.bodySmall.tabularNums(),
                                     fontWeight = FontWeight.SemiBold
                                 )

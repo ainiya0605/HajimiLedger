@@ -138,11 +138,12 @@ class Phase5AnalyticsAndThemeTest {
         )
         val rates = listOf(ExchangeRateEntity("USD", 7_200_000L, 0L))
         val nw = LedgerAnalytics.computeNetWorthSnapshot(accounts, rates)
-        // Assets: 1000.00 CNY + 100.00 USD * 7.2 = 1720.00 CNY (172000 minor); Liabilities: 250.00 CNY (25000 minor)
-        assertEquals(172_000L, nw.totalAssetsCnyMinor)
+        // Strict per-currency separation: CNY only in net worth, foreign accounts listed separately
+        assertEquals(100_000L, nw.totalAssetsCnyMinor)
         assertEquals(25_000L, nw.totalLiabilitiesCnyMinor)
-        assertEquals(147_000L, nw.netWorthCnyMinor)
-        assertEquals(listOf("EUR"), nw.missingRateCurrencies)
+        assertEquals(75_000L, nw.netWorthCnyMinor)
+        assertTrue(nw.missingRateCurrencies.isEmpty())
+        assertEquals(listOf(CurrencySpec.USD to 10_000L, CurrencySpec.EUR to 5_000L), nw.foreignAccountBalances)
     }
 
     @Test

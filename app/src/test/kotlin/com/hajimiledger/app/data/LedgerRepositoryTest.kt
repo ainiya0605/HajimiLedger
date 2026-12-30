@@ -162,14 +162,14 @@ class LedgerRepositoryTest {
     }
 
     @Test
-    fun `updating reference exchange rate does not mutate historical transactions`() = runTest {
+    fun `foreign currency transactions record exact original amount with NO_CONVERSION and ignore reference rates`() = runTest {
         val wechatId = repository.getActiveAccountBalances().first().id
         val aiCatId = database.categoryDao().findByKindAndName(CategoryKind.EXPENSE.name, "AI与订阅")!!.id
 
         val oldTxId = repository.recordManualTransaction(
             ManualTransactionRequest(
                 type = TransactionType.EXPENSE,
-                originalAmountMinor = 2_000L, // $20.00 @ 7.25 = ¥145.00
+                originalAmountMinor = 2_000L,
                 originalCurrency = CurrencySpec.USD,
                 accountId = wechatId,
                 categoryId = aiCatId,
@@ -179,15 +179,16 @@ class LedgerRepositoryTest {
             )
         )
 
-        // Update reference USD rate to 8.00
         repository.updateReferenceRate(CurrencySpec.USD, 8_000_000L)
 
-        // Historical transaction snapshot must remain immutable
         val oldTx = repository.getTransactionById(oldTxId)!!
-        assertEquals(14_500L, oldTx.bookedAmountMinor)
-        assertEquals(7_250_000L, oldTx.exchangeRateMicros)
+        assertEquals(2_000L, oldTx.originalAmountMinor)
+        assertEquals(0L, oldTx.bookedAmountMinor)
+        assertEquals(0L, oldTx.exchangeRateMicros)
+        assertEquals(0L, oldTx.accountDeltaMinor)
+        assertEquals(RateSource.NO_CONVERSION.name, oldTx.rateSource)
+        assertEquals(0L, repository.getAccountWithBalance(wechatId)!!.currentBalanceMinor)
 
-        // New transaction picks up updated rate 8.00
         val newTxId = repository.recordManualTransaction(
             ManualTransactionRequest(
                 type = TransactionType.EXPENSE,
@@ -199,8 +200,8 @@ class LedgerRepositoryTest {
             )
         )
         val newTx = repository.getTransactionById(newTxId)!!
-        assertEquals(16_000L, newTx.bookedAmountMinor)
-        assertEquals(8_000_000L, newTx.exchangeRateMicros)
+        assertEquals(0L, newTx.bookedAmountMinor)
+        assertEquals(RateSource.NO_CONVERSION.name, newTx.rateSource)
     }
 
     @Test
@@ -382,13 +383,14 @@ class LedgerRepositoryTest {
             )
         ) as AutoCommitResult.Booked
 
-        assertEquals(ReviewState.NEEDS_REVIEW, booked.reviewState)
+        // Step 1: Initial USD $20.00 capture on HKD card (NO_CONVERSION -> booked 0, HKD delta 0, CONFIRMED)
+        assertEquals(ReviewState.CONFIRMED, booked.reviewState)
         val tx1 = repository.getTransactionById(booked.transactionId)!!
-        assertEquals(14_500L, tx1.bookedAmountMinor)
-        assertEquals(15_591L, tx1.accountDeltaMinor)
-        assertEquals(ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name, tx1.reviewReason)
-        // NEEDS_REVIEW is immediately reflected in account balance
-        assertEquals(-15_591L, repository.getAccountWithBalance(hkdCardId)!!.currentBalanceMinor)
+        assertEquals(0L, tx1.bookedAmountMinor)
+        assertEquals(0L, tx1.accountDeltaMinor)
+        assertEquals(RateSource.NO_CONVERSION.name, tx1.rateSource)
+        assertNull(tx1.reviewReason)
+        assertEquals(0L, repository.getAccountWithBalance(hkdCardId)!!.currentBalanceMinor)
 
         // Step 2: Bank event arrives with ONLY CNY confirmed amount (¥145.60)
         val merge1 = repository.commitAutoCapture(
@@ -416,10 +418,9 @@ class LedgerRepositoryTest {
         val tx2 = repository.getTransactionById(booked.transactionId)!!
         assertEquals(14_560L, tx2.bookedAmountMinor)
         assertEquals(RateSource.BANK_CONFIRMED.name, tx2.rateSource)
-        // HKD account delta must NOT be overwritten by CNY amount, and review remains pending
-        assertEquals(15_591L, tx2.accountDeltaMinor)
-        assertEquals(ReviewState.NEEDS_REVIEW.name, tx2.reviewState)
-        assertEquals(ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name, tx2.reviewReason)
+        // HKD account delta must NOT be overwritten by CNY amount
+        assertEquals(0L, tx2.accountDeltaMinor)
+        assertEquals(ReviewState.CONFIRMED.name, tx2.reviewState)
 
         // Step 3: Subsequent bank statement event brings actual HKD account charge HK$156.20 (15620)
         // Even though rateSource is already BANK_CONFIRMED, decoupled Path 2 MUST still update HKD delta!
@@ -1002,7 +1003,7 @@ class LedgerRepositoryTest {
         )
         assertTrue(farCny is AutoCommitResult.Booked)
 
-        // Within-tolerance CNY bank SMS (¥145.60 vs estimated ¥145.00 => 0.41% <= 5%) auto-merges and upgrades snapshot
+        // With NO_CONVERSION (no reference rate), a standalone CNY SMS cannot guess-merge against USD $20
         val nearCny = repository.commitAutoCapture(
             AutoCaptureCommitRequest(
                 type = TransactionType.EXPENSE,
@@ -1022,14 +1023,10 @@ class LedgerRepositoryTest {
                 matchedRuleId = "bank_v1"
             )
         )
-        assertTrue(nearCny is AutoCommitResult.Merged)
-        assertEquals(usdBooked.transactionId, (nearCny as AutoCommitResult.Merged).transactionId)
-
-        val upgraded = repository.getTransactionById(usdBooked.transactionId)!!
-        assertEquals(14_560L, upgraded.bookedAmountMinor)
-        assertEquals(14_560L, upgraded.accountDeltaMinor)
-        assertEquals(7_280_000L, upgraded.exchangeRateMicros)
-        assertEquals(RateSource.BANK_CONFIRMED.name, upgraded.rateSource)
+        assertTrue(nearCny is AutoCommitResult.Booked)
+        val origUsd = repository.getTransactionById(usdBooked.transactionId)!!
+        assertEquals(0L, origUsd.bookedAmountMinor)
+        assertEquals(RateSource.NO_CONVERSION.name, origUsd.rateSource)
     }
 
     @Test

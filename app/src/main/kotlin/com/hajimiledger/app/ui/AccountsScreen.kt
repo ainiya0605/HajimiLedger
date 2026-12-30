@@ -165,11 +165,17 @@ fun AccountsScreen(
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
                         )
                     }
-                    if (netWorth.missingRateCurrencies.isNotEmpty()) {
+                    if (netWorth.foreignAccountBalances.isNotEmpty()) {
+                        val foreignText = netWorth.foreignAccountBalances.joinToString(" · ") { (curr, bal) ->
+                            when {
+                                bal < 0L -> "-${curr.formatMinor(-bal)}"
+                                else -> curr.formatMinor(bal)
+                            }
+                        }
                         Text(
-                            text = "提示：${netWorth.missingRateCurrencies.joinToString("/")} 缺少本地汇率，暂未计入折合净资产",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            text = "另有外币账户：$foreignText",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                         )
                     }
                 }

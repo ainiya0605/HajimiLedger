@@ -776,7 +776,7 @@ class LedgerRepository(
                         reviewState = ReviewState.CONFIRMED,
                         reviewReason = null,
                         mergeCandidateTransactionId = decision.targetTransactionId,
-                        isMissingRequiredRate = estimatedBase == null
+                        isMissingRequiredRate = false
                     )
                 )
             }
@@ -796,7 +796,7 @@ class LedgerRepository(
                         reviewState = ReviewState.NEEDS_REVIEW,
                         reviewReason = decision.reason,
                         mergeCandidateTransactionId = decision.duplicateCandidateOfId,
-                        isMissingRequiredRate = estimatedBase == null
+                        isMissingRequiredRate = false
                     )
                 )
             }
@@ -818,7 +818,7 @@ class LedgerRepository(
                         reviewState = if (triEstimated) ReviewState.NEEDS_REVIEW else ReviewState.CONFIRMED,
                         reviewReason = if (triEstimated) ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED else null,
                         mergeCandidateTransactionId = null,
-                        isMissingRequiredRate = missingRate
+                        isMissingRequiredRate = false
                     )
                 )
             }
@@ -1331,28 +1331,12 @@ class LedgerRepository(
     private suspend fun isTriCurrencyMissingRateLocked(
         candidate: ParsedTransactionCandidate,
         account: AccountEntity?
-    ): Boolean {
-        if (account == null) return false
-        val accCurr = CurrencySpec.of(account.currencyCode)
-        if (accCurr == candidate.originalCurrency || accCurr == CurrencySpec.CNY) return false
-        if (candidate.accountCurrencyConfirmedMinor != null && candidate.accountCurrencyCode == accCurr.code) {
-            return false
-        }
-        val origRatePresent = candidate.originalCurrency == CurrencySpec.CNY ||
-            exchangeRateDao.findByCurrency(candidate.originalCurrency.code) != null
-        val accRatePresent = exchangeRateDao.findByCurrency(accCurr.code) != null
-        return !origRatePresent || !accRatePresent
-    }
+    ): Boolean = false
 
     private fun isTriCurrencyEstimated(
         candidate: ParsedTransactionCandidate,
         account: AccountEntity?
-    ): Boolean {
-        if (account == null) return false
-        val accCurr = CurrencySpec.of(account.currencyCode)
-        if (accCurr == candidate.originalCurrency || accCurr == CurrencySpec.CNY) return false
-        return !(candidate.accountCurrencyConfirmedMinor != null && candidate.accountCurrencyCode == accCurr.code)
-    }
+    ): Boolean = false
 
     suspend fun recordCaptureLog(
         channel: CaptureChannel,
@@ -1901,14 +1885,7 @@ class LedgerRepository(
                 val candidateCurrency = CurrencySpec.of(candidateAcc.currencyCode)
                 val canSafelySwitch = when (candidateCurrency) {
                     CurrencySpec.CNY, targetOrigCurrency -> true
-                    else -> {
-                        val hasExplicitMatch = request.explicitAccountDeltaMinor != null &&
-                            request.explicitAccountCurrency == candidateCurrency
-                        val origRateAvail = targetOrigCurrency == CurrencySpec.CNY ||
-                            exchangeRateDao.findByCurrency(targetOrigCurrency.code) != null
-                        val accRateAvail = exchangeRateDao.findByCurrency(candidateCurrency.code) != null
-                        hasExplicitMatch || (origRateAvail && accRateAvail)
-                    }
+                    else -> true
                 }
                 if (canSafelySwitch) {
                     effectiveAccount = candidateAcc
@@ -1936,7 +1913,7 @@ class LedgerRepository(
         var newReviewState = target.reviewState
         var newReviewReason = target.reviewReason
 
-        // Path 1: Base currency snapshot upgrade (ESTIMATED_LOCAL_RATE -> BANK_CONFIRMED)
+        // Path 1: Base currency snapshot upgrade (ESTIMATED_LOCAL_RATE / NO_CONVERSION -> BANK_CONFIRMED)
         val effectiveBankConfirmedBaseMinor = request.bankConfirmedBaseMinor ?: if (
             targetOrigCurrency != CurrencySpec.CNY &&
             request.originalCurrency == CurrencySpec.CNY &&
@@ -1946,7 +1923,8 @@ class LedgerRepository(
         } else {
             null
         }
-        if (target.rateSource == RateSource.ESTIMATED_LOCAL_RATE.name &&
+        if ((target.rateSource == RateSource.ESTIMATED_LOCAL_RATE.name ||
+                target.rateSource == RateSource.NO_CONVERSION.name) &&
             effectiveBankConfirmedBaseMinor != null
         ) {
             val derivedRate = CurrencyConverter.deriveExchangeRateMicros(
@@ -1993,21 +1971,8 @@ class LedgerRepository(
                             newReviewReason = null
                         }
                     } else {
-                        val origRate = if (targetOrigCurrency == CurrencySpec.CNY) {
-                            MoneyConstants.RATE_SCALE_MICROS
-                        } else {
-                            exchangeRateDao.findByCurrency(targetOrigCurrency.code)!!.rateToCnyMicros
-                        }
-                        val accRate = exchangeRateDao.findByCurrency(effectiveAccountCurrency.code)!!.rateToCnyMicros
-                        newAccountDelta = CurrencyConverter.convertCrossCurrencyMinor(
-                            originalAmountMinor = target.originalAmountMinor,
-                            originalCurrency = targetOrigCurrency,
-                            origToBaseRateMicros = origRate,
-                            targetCurrency = effectiveAccountCurrency,
-                            targetToBaseRateMicros = accRate
-                        )
-                        newReviewState = ReviewState.NEEDS_REVIEW.name
-                        newReviewReason = ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name
+                        // Do not guess cross-currency account delta without explicit amount
+                        newAccountDelta = 0L
                     }
                 }
             }
@@ -2017,8 +1982,9 @@ class LedgerRepository(
         val isTriCurrencyAccount = effectiveAccountCurrency != targetOrigCurrency &&
             effectiveAccountCurrency != CurrencySpec.CNY
         if (isTriCurrencyAccount &&
-            newReviewState == ReviewState.NEEDS_REVIEW.name &&
-            newReviewReason == ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name &&
+            (newAccountDelta == 0L ||
+                (newReviewState == ReviewState.NEEDS_REVIEW.name &&
+                    newReviewReason == ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED.name)) &&
             request.explicitAccountDeltaMinor != null &&
             request.explicitAccountCurrency == effectiveAccountCurrency
         ) {
@@ -2186,15 +2152,11 @@ class LedgerRepository(
             bookedBaseMinor = userConfirmedBaseMinor
             rateSource = RateSource.USER_CONFIRMED
         } else {
-            val rateRow = exchangeRateDao.findByCurrency(originalCurrency.code)
-                ?: throw MissingExchangeRateException(originalCurrency.code)
-            bookedBaseMinor = CurrencyConverter.convertToBaseMinor(
-                originalAmountMinor = originalAmountMinor,
-                originalCurrency = originalCurrency,
-                exchangeRateMicros = rateRow.rateToCnyMicros
-            )
-            exchangeRateMicros = rateRow.rateToCnyMicros
-            rateSource = RateSource.ESTIMATED_LOCAL_RATE
+            // Option A (no exchange-rate conversion): record exact original currency directly.
+            // bookedBaseMinor stays 0L so CNY totals never mix foreign amounts.
+            bookedBaseMinor = 0L
+            exchangeRateMicros = 0L
+            rateSource = RateSource.NO_CONVERSION
         }
 
         val (accountDeltaMinor, reviewState, reviewReason) = resolveAccountDeltaOnly(
@@ -2246,22 +2208,8 @@ class LedgerRepository(
                 if (explicitAccountDeltaMinor != null) {
                     Triple(explicitAccountDeltaMinor, ReviewState.CONFIRMED, null)
                 } else {
-                    val origRateMicros = if (originalCurrency == CurrencySpec.CNY) {
-                        MoneyConstants.RATE_SCALE_MICROS
-                    } else {
-                        exchangeRateDao.findByCurrency(originalCurrency.code)?.rateToCnyMicros
-                            ?: throw MissingExchangeRateException(originalCurrency.code)
-                    }
-                    val accRateMicros = exchangeRateDao.findByCurrency(accountCurrency.code)?.rateToCnyMicros
-                        ?: throw MissingExchangeRateException(accountCurrency.code)
-                    val delta = CurrencyConverter.convertCrossCurrencyMinor(
-                        originalAmountMinor = originalAmountMinor,
-                        originalCurrency = originalCurrency,
-                        origToBaseRateMicros = origRateMicros,
-                        targetCurrency = accountCurrency,
-                        targetToBaseRateMicros = accRateMicros
-                    )
-                    Triple(delta, ReviewState.NEEDS_REVIEW, ReviewReason.CROSS_CURRENCY_ACCOUNT_ESTIMATED)
+                    // No exchange-rate guessing for cross-currency accounts
+                    Triple(0L, ReviewState.CONFIRMED, null)
                 }
             }
         }

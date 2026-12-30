@@ -192,14 +192,6 @@ fun ManualTransactionDialog(
         parsedAmountMinor != null &&
         parsedAmountMinor > 0L
 
-    val previewEstimatedCnyMinor = remember(parsedAmountMinor, selectedCurrency, rateMap) {
-        if (parsedAmountMinor == null || selectedCurrency == CurrencySpec.CNY) return@remember null
-        val rateMicros = rateMap[selectedCurrency.code] ?: return@remember null
-        runCatching {
-            CurrencyConverter.convertToBaseMinor(parsedAmountMinor, selectedCurrency, rateMicros)
-        }.getOrNull()
-    }
-
     val typeOptions = remember {
         listOf(
             TransactionType.EXPENSE to "支出",
@@ -347,26 +339,6 @@ fun ManualTransactionDialog(
                             )
                         }
                     }
-                }
-
-                // Foreign currency CNY conversion hint & optional bank-confirmed override
-                if (selectedCurrency != CurrencySpec.CNY) {
-                    val estHint = previewEstimatedCnyMinor?.let {
-                        "估算 ≈ ${CurrencySpec.CNY.formatMinor(it)}（可填账单实付）"
-                    } ?: "未设置 ${selectedCurrency.code} 汇率，请填写实付人民币"
-                    Text(
-                        text = estHint,
-                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    OutlinedTextField(
-                        value = confirmedCnyInput,
-                        onValueChange = { confirmedCnyInput = it },
-                        label = { Text("实付人民币（选填，元）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
 
                 // 2. TRANSACTION TYPE SELECTOR

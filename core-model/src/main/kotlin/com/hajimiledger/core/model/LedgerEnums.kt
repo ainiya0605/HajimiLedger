@@ -54,6 +54,7 @@ enum class SourceChannel {
 
 enum class RateSource {
     EXACT_SAME_CURRENCY,
+    NO_CONVERSION,
     ESTIMATED_LOCAL_RATE,
     BANK_CONFIRMED,
     USER_CONFIRMED

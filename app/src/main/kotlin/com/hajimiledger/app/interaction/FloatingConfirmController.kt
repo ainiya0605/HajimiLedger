@@ -173,14 +173,8 @@ class FloatingConfirmController(
             elevation = dp(10).toFloat()
         }
 
-        // Title & Amount row
-        val origAmountText = draft.candidate.originalCurrency.formatMinor(draft.candidate.originalAmountMinor)
-        val amountLine = if (draft.candidate.originalCurrency == CurrencySpec.CNY) {
-            origAmountText
-        } else {
-            val est = draft.estimatedBaseMinor?.let { CurrencySpec.CNY.formatMinor(it) } ?: "需补全汇率"
-            "$origAmountText (≈$est)"
-        }
+        // Title & Amount row (exact original currency, zero rate estimation)
+        val amountLine = draft.candidate.originalCurrency.formatMinor(draft.candidate.originalAmountMinor)
         val titleView = TextView(context).apply {
             val merchantLabel = draft.candidate.merchantNormalized.ifBlank { draft.candidate.merchantRaw }
             text = context.getString(R.string.floating_summary_format, merchantLabel, amountLine)

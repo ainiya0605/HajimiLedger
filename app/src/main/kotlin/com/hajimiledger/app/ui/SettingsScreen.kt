@@ -83,7 +83,6 @@ enum class SettingsSubPage {
     OVERVIEW,
     PERMISSIONS,
     LOGS_TESTBENCH,
-    EXCHANGE_RATES,
     MERCHANT_RULES
 }
 
@@ -122,14 +121,6 @@ fun SettingsScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
-        }
-        SettingsSubPage.EXCHANGE_RATES -> {
-            ExchangeRatesSubScreen(
-                repository = repository,
-                onBack = { onChangeSubPage(SettingsSubPage.OVERVIEW) },
-                onShowMessage = onShowMessage,
-                modifier = modifier
-            )
         }
         SettingsSubPage.MERCHANT_RULES -> {
             MerchantRulesSubScreen(
@@ -433,15 +424,6 @@ private fun SettingsOverviewContent(
                         modifier = Modifier.padding(horizontal = 14.dp)
                     )
                     SettingsListRow(
-                        icon = HajimiIcons.Currency,
-                        title = "外币参考汇率",
-                        onClick = { onNavigate(SettingsSubPage.EXCHANGE_RATES) }
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    SettingsListRow(
                         icon = HajimiIcons.Sparkle,
                         title = "商户分类记忆",
                         onClick = { onNavigate(SettingsSubPage.MERCHANT_RULES) }
@@ -615,9 +597,9 @@ private fun SettingsOverviewContent(
                         @Suppress("DEPRECATION")
                         context.packageManager.getPackageInfo(context.packageName, 0)
                     }
-                    val vName = pkgInfo.versionName ?: "0.2.6"
+                    val vName = pkgInfo.versionName ?: "0.3.0"
                     "基米记米 v$vName"
-                }.getOrDefault("基米记米 v0.2.6")
+                }.getOrDefault("基米记米 v0.3.0")
             }
             Column(
                 modifier = Modifier
@@ -834,128 +816,6 @@ private fun SettingsListRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-private fun ExchangeRatesSubScreen(
-    repository: LedgerRepository,
-    onBack: () -> Unit,
-    onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scope = rememberCoroutineScope()
-    val hajimiColors = LocalHajimiColors.current
-    val rates by repository.observeExchangeRates().collectAsState(initial = emptyList())
-    val rateMap = remember(rates) { rates.associateBy { it.currencyCode } }
-    var editingCurrency by remember { mutableStateOf<CurrencySpec?>(null) }
-
-    val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surface
-    )
-
-    Column(modifier = modifier.fillMaxSize()) {
-        SubPageBackBar(title = "外币参考汇率", onBack = onBack)
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                Text(
-                    text = "修改参考汇率仅影响此后新记入的估算账单，不会改动历史账单金额。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            items(CurrencySpec.entries.filter { it != CurrencySpec.CNY }, key = { it.code }) { curr ->
-                val rateRow = rateMap[curr.code]
-                val rateText = rateRow?.let {
-                    BigDecimal.valueOf(it.rateToCnyMicros)
-                        .divide(BigDecimal.valueOf(MoneyConstants.RATE_SCALE_MICROS))
-                        .stripTrailingZeros()
-                        .toPlainString()
-                } ?: "未设置"
-                Card(modifier = Modifier.fillMaxWidth(), colors = cardColors) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("${curr.displayName} (${curr.code} ${curr.symbol})", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "1 ${curr.code} = $rateText CNY",
-                                style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { editingCurrency = curr },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("修改")
-                        }
-                    }
-                }
-            }
-            item { Spacer(modifier = Modifier.height(32.dp)) }
-        }
-    }
-
-    editingCurrency?.let { curr ->
-        val existing = rateMap[curr.code]
-        var rateInput by remember(curr) {
-            mutableStateOf(
-                existing?.let {
-                    BigDecimal.valueOf(it.rateToCnyMicros)
-                        .divide(BigDecimal.valueOf(MoneyConstants.RATE_SCALE_MICROS))
-                        .stripTrailingZeros()
-                        .toPlainString()
-                }.orEmpty()
-            )
-        }
-        var error by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { editingCurrency = null },
-            title = { Text("修改 ${curr.displayName} (${curr.code}) 参考汇率") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = rateInput,
-                        onValueChange = { rateInput = it },
-                        label = { Text("1 ${curr.code} = ? CNY（如 7.25）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val micros = parseRateInputToMicros(rateInput)
-                        if (micros == null) {
-                            error = "请输入有效的正数汇率"
-                            return@Button
-                        }
-                        scope.launch {
-                            runCatching { repository.updateReferenceRate(curr, micros) }
-                                .onSuccess {
-                                    editingCurrency = null
-                                    onShowMessage("已更新 ${curr.code} 参考汇率")
-                                }
-                                .onFailure { error = it.message ?: "更新失败" }
-                        }
-                    }
-                ) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { editingCurrency = null }) { Text("取消") } }
         )
     }
 }

@@ -39,7 +39,8 @@ data class NetWorthSnapshot(
     val totalAssetsCnyMinor: Long,
     val totalLiabilitiesCnyMinor: Long,
     val netWorthCnyMinor: Long,
-    val missingRateCurrencies: List<String>
+    val missingRateCurrencies: List<String>,
+    val foreignAccountBalances: List<Pair<CurrencySpec, Long>> = emptyList()
 )
 
 /**
@@ -130,7 +131,30 @@ object LedgerAnalytics {
     }
 
     /**
-     * Summarizes non-CNY net spending (EXPENSE minus REFUND) for the month (SPEC.md §5.2).
+     * Computes per-currency net balance (INCOME + REFUND - EXPENSE) for non-CNY transactions.
+     */
+    fun computeForeignBalanceByCurrency(transactions: List<TransactionEntity>): List<Pair<CurrencySpec, Long>> {
+        val foreignTxs = transactions.filter {
+            it.originalCurrency != CurrencySpec.CNY.code &&
+                it.type != TransactionType.TRANSFER.name
+        }
+        if (foreignTxs.isEmpty()) return emptyList()
+        val sums = LinkedHashMap<CurrencySpec, Long>()
+        for (tx in foreignTxs) {
+            val curr = CurrencySpec.of(tx.originalCurrency)
+            val prev = sums[curr] ?: 0L
+            val next = when (tx.type) {
+                TransactionType.INCOME.name, TransactionType.REFUND.name -> Math.addExact(prev, tx.originalAmountMinor)
+                TransactionType.EXPENSE.name -> Math.subtractExact(prev, tx.originalAmountMinor)
+                else -> prev
+            }
+            sums[curr] = next
+        }
+        return sums.entries.map { it.key to it.value }
+    }
+
+    /**
+     * Summarizes non-CNY net spending (EXPENSE minus REFUND) for the month using exact original amounts.
      */
     fun computeForeignCurrencySummary(transactions: List<TransactionEntity>): List<ForeignCurrencySummaryItem> {
         val foreignTxs = transactions.filter {
@@ -160,17 +184,16 @@ object LedgerAnalytics {
                     transactionCount = list.size
                 )
             }
-            .sortedByDescending { it.totalBookedCnyMinor }
+            .sortedWith(compareByDescending<ForeignCurrencySummaryItem> { it.transactionCount }.thenBy { it.currency.code })
     }
 
     fun computeNetWorthSnapshot(
         accounts: List<AccountWithBalanceRow>,
-        exchangeRates: List<ExchangeRateEntity>
+        exchangeRates: List<ExchangeRateEntity> = emptyList()
     ): NetWorthSnapshot {
-        val rateMap = exchangeRates.associate { it.currencyCode to it.rateToCnyMicros }
         var totalAssets = 0L
         var totalLiabilities = 0L
-        val missingCurrencies = LinkedHashSet<String>()
+        val foreignTotals = LinkedHashMap<CurrencySpec, Long>()
 
         for (acc in accounts) {
             if (acc.currentBalanceMinor == Long.MIN_VALUE) {
@@ -179,24 +202,12 @@ object LedgerAnalytics {
                 )
             }
             val curr = CurrencySpec.of(acc.currencyCode)
-            val cnyBalance = if (curr == CurrencySpec.CNY) {
-                acc.currentBalanceMinor
-            } else {
-                val rate = rateMap[curr.code]
-                if (rate == null) {
-                    missingCurrencies.add(curr.code)
-                    continue
-                }
-                val isNegative = acc.currentBalanceMinor < 0L
-                val absMinor = if (isNegative) Math.negateExact(acc.currentBalanceMinor) else acc.currentBalanceMinor
-                val converted = try {
-                    CurrencyConverter.convertToBaseMinor(absMinor, curr, rate)
-                } catch (_: RuntimeException) {
-                    missingCurrencies.add(curr.code)
-                    continue
-                }
-                if (isNegative) Math.negateExact(converted) else converted
+            if (curr != CurrencySpec.CNY) {
+                val prev = foreignTotals[curr] ?: 0L
+                foreignTotals[curr] = Math.addExact(prev, acc.currentBalanceMinor)
+                continue
             }
+            val cnyBalance = acc.currentBalanceMinor
 
             if (cnyBalance >= 0L) {
                 totalAssets = Math.addExact(totalAssets, cnyBalance)
@@ -210,7 +221,10 @@ object LedgerAnalytics {
             totalAssetsCnyMinor = totalAssets,
             totalLiabilitiesCnyMinor = totalLiabilities,
             netWorthCnyMinor = netWorth,
-            missingRateCurrencies = missingCurrencies.toList()
+            missingRateCurrencies = emptyList(),
+            foreignAccountBalances = foreignTotals.entries
+                .filter { it.value != 0L }
+                .map { it.key to it.value }
         )
     }
 

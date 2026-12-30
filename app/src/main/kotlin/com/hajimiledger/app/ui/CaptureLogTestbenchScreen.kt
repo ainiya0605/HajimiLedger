@@ -195,11 +195,7 @@ fun CaptureLogTestbenchScreen(
                     TransactionType.INCOME, TransactionType.REFUND -> "+"
                     TransactionType.TRANSFER -> ""
                 }
-                val amountText = if (origCurr == CurrencySpec.CNY) {
-                    "$sign${origCurr.formatMinor(tx.originalAmountMinor)}"
-                } else {
-                    "$sign${origCurr.formatMinor(tx.originalAmountMinor)} (≈${CurrencySpec.CNY.formatMinor(tx.bookedAmountMinor)})"
-                }
+                val amountText = "$sign${origCurr.formatMinor(tx.originalAmountMinor)}"
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
