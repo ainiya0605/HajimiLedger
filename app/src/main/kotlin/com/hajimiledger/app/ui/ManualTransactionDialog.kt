@@ -94,6 +94,9 @@ import kotlinx.coroutines.launch
 fun ManualTransactionDialog(
     repository: LedgerRepository,
     initialType: TransactionType = TransactionType.EXPENSE,
+    initialAccountKeyword: String = "",
+    initialMerchant: String = "",
+    initialNote: String = "",
     onDismiss: () -> Unit,
     onBooked: (txIds: List<Long>, formattedAmount: String) -> Unit
 ) {
@@ -121,8 +124,8 @@ fun ManualTransactionDialog(
     var showAllCategories by remember { mutableStateOf(false) }
     var showAccountPickerForTarget by remember { mutableStateOf<Boolean?>(null) }
     var selectedTimestampMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var merchantInput by remember { mutableStateOf("") }
-    var noteInput by remember { mutableStateOf("") }
+    var merchantInput by remember(initialMerchant) { mutableStateOf(initialMerchant) }
+    var noteInput by remember(initialNote) { mutableStateOf(initialNote) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -139,12 +142,28 @@ fun ManualTransactionDialog(
                 .thenBy { it.sortOrder }
         )
         categories = repository.getAllCategoryDescriptors()
-        selectedAccountId = accounts.firstOrNull()?.id
+        val matchedAccount = initialAccountKeyword.trim().takeIf { it.isNotEmpty() }?.let { kw ->
+            accounts.firstOrNull { it.name.contains(kw, ignoreCase = true) }
+        }
+        selectedAccountId = matchedAccount?.id ?: accounts.firstOrNull()?.id
         selectedTargetAccountId = accounts.firstOrNull { it.id != selectedAccountId }?.id
-        selectedCategoryId = categories.firstOrNull { it.kind == CategoryKind.EXPENSE }?.id
+        selectedCategoryId = defaultCategoryIdFor(categories, selectedType)
         loaded = true
         delay(80L)
         runCatching { amountFocusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(initialAccountKeyword, loaded) {
+        if (!loaded || accounts.isEmpty()) return@LaunchedEffect
+        val kw = initialAccountKeyword.trim()
+        if (kw.isNotEmpty()) {
+            accounts.firstOrNull { it.name.contains(kw, ignoreCase = true) }?.let { match ->
+                selectedAccountId = match.id
+                if (selectedTargetAccountId == match.id) {
+                    selectedTargetAccountId = accounts.firstOrNull { it.id != match.id }?.id
+                }
+            }
+        }
     }
 
     val matchingKind = when (selectedType) {
@@ -159,11 +178,7 @@ fun ManualTransactionDialog(
 
     LaunchedEffect(selectedType, visibleCategories) {
         showAllCategories = false
-        if (matchingKind == null) {
-            selectedCategoryId = null
-        } else if (visibleCategories.none { it.id == selectedCategoryId }) {
-            selectedCategoryId = visibleCategories.firstOrNull()?.id
-        }
+        selectedCategoryId = defaultCategoryIdFor(categories, selectedType)
     }
 
     val fromAccount = accounts.firstOrNull { it.id == selectedAccountId }
@@ -197,7 +212,7 @@ fun ManualTransactionDialog(
             TransactionType.EXPENSE to "支出",
             TransactionType.INCOME to "收入",
             TransactionType.REFUND to "退款",
-            TransactionType.TRANSFER to "转账"
+            TransactionType.TRANSFER to "账户互转"
         )
     }
 
@@ -379,65 +394,42 @@ fun ManualTransactionDialog(
                     }
                 }
 
-                // 3. CATEGORY 4-COLUMN ICON GRID (hidden on TRANSFER)
-                if (selectedType != TransactionType.TRANSFER && visibleCategories.isNotEmpty()) {
-                    Text(
-                        text = when (selectedType) {
-                            TransactionType.INCOME -> "收入分类"
-                            TransactionType.REFUND -> "退款分类（可在明细页关联/核对原单）"
-                            else -> "分类"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val displayCats = if (showAllCategories || visibleCategories.size <= 8) {
-                        visibleCategories
-                    } else {
-                        visibleCategories.take(7)
-                    }
-                    val needsMoreTile = !showAllCategories && visibleCategories.size > 8
-                    val gridItems: List<CategoryDescriptor?> = buildList {
-                        addAll(displayCats)
-                        if (needsMoreTile) add(null)
-                    }
-                    val rows = gridItems.chunked(4)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (rowItems in rows) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                for (cat in rowItems) {
-                                    if (cat == null) {
-                                        CategoryGridTile(
-                                            label = "更多",
-                                            glyph = "⋯",
-                                            selected = false,
-                                            onClick = { showAllCategories = true },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else {
-                                        CategoryGridTile(
-                                            label = cat.name,
-                                            glyph = HajimiIcons.categoryGlyph(cat.name),
-                                            selected = selectedCategoryId == cat.id,
-                                            onClick = { selectedCategoryId = cat.id },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                repeat(4 - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
+                // 3. CATEGORY GRID HIDDEN IN v0.4.5 (display payment source app instead of keyword guessing)
 
                 // 4. ACCOUNT SECTION (type-reactive)
                 if (selectedType == TransactionType.TRANSFER) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "仅限本人账户互转（提现/还卡）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { selectedType = TransactionType.EXPENSE },
+                                modifier = Modifier.heightIn(min = 34.dp)
+                            ) {
+                                Text(
+                                    text = "转给别人？改记支出",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = "转账账户",
+                        text = "互转账户",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -745,7 +737,7 @@ fun ManualTransactionDialog(
                                         merchantNormalized = merchantNormalized,
                                         note = noteInput.trim(),
                                         occurredAtEpochMs = selectedTimestampMs,
-                                        learnCategoryRule = merchantNormalized.isNotEmpty() && selectedType != TransactionType.TRANSFER
+                                        learnCategoryRule = false
                                     ),
                                     feeMinor = feeMinor,
                                     feeCategoryId = fallbackExpenseCat
@@ -859,6 +851,19 @@ fun ManualTransactionDialog(
             }
         )
     }
+}
+
+private fun defaultCategoryIdFor(
+    categories: List<CategoryDescriptor>,
+    type: TransactionType
+): Long? = when (type) {
+    TransactionType.EXPENSE -> categories.firstOrNull { it.kind == CategoryKind.EXPENSE && it.name == "其他支出" }?.id
+        ?: categories.firstOrNull { it.kind == CategoryKind.EXPENSE }?.id
+    TransactionType.INCOME -> categories.firstOrNull { it.kind == CategoryKind.INCOME && it.name == "其他收入" }?.id
+        ?: categories.firstOrNull { it.kind == CategoryKind.INCOME }?.id
+    TransactionType.REFUND -> categories.firstOrNull { it.kind == CategoryKind.REFUND && it.name == "退款" }?.id
+        ?: categories.firstOrNull { it.kind == CategoryKind.REFUND }?.id
+    TransactionType.TRANSFER -> null
 }
 
 @Composable

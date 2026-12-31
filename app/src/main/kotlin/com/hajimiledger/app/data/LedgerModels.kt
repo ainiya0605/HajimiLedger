@@ -176,5 +176,63 @@ data class TransactionDisplayInfo(
     val categoryName: String,
     val accountName: String,
     val reviewState: ReviewState,
-    val reviewReason: ReviewReason?
+    val reviewReason: ReviewReason?,
+    val sourceChannel: String = SourceChannel.MANUAL.name
 )
+
+/**
+ * Clean display labels & glyphs for payment app / source channel (replaces category guessing).
+ */
+object SourceChannelDisplay {
+    fun label(raw: String): String = when (raw) {
+        SourceChannel.WECHAT_PAY.name -> "微信"
+        SourceChannel.ALIPAY.name -> "支付宝"
+        SourceChannel.UNIONPAY.name -> "云闪付"
+        SourceChannel.BANK_SMS.name, SourceChannel.BANK_APP.name -> "银行"
+        SourceChannel.MEITUAN.name -> "美团"
+        SourceChannel.JD.name -> "京东"
+        SourceChannel.PDD.name -> "拼多多"
+        SourceChannel.DOUYIN.name -> "抖音"
+        SourceChannel.TAOBAO.name -> "淘宝"
+        SourceChannel.ECOMMERCE.name -> "网购"
+        SourceChannel.FOREIGN_CARD.name -> "外币卡"
+        SourceChannel.MANUAL.name -> "手动记账"
+        else -> "记账"
+    }
+
+    fun glyph(raw: String): String = when (raw) {
+        SourceChannel.WECHAT_PAY.name -> "微"
+        SourceChannel.ALIPAY.name -> "支"
+        SourceChannel.UNIONPAY.name -> "云"
+        SourceChannel.BANK_SMS.name, SourceChannel.BANK_APP.name -> "银"
+        SourceChannel.MEITUAN.name -> "美"
+        SourceChannel.JD.name -> "京"
+        SourceChannel.PDD.name -> "拼"
+        SourceChannel.DOUYIN.name -> "抖"
+        SourceChannel.TAOBAO.name -> "淘"
+        SourceChannel.ECOMMERCE.name -> "购"
+        SourceChannel.FOREIGN_CARD.name -> "外"
+        SourceChannel.MANUAL.name -> "手"
+        else -> "记"
+    }
+
+    fun formatSubtitle(
+        sourceChannel: String,
+        accountName: String,
+        isNeedsReview: Boolean
+    ): String {
+        val appLabel = label(sourceChannel)
+        val duplicateApp = accountName.contains(appLabel) ||
+            (sourceChannel == SourceChannel.MANUAL.name && accountName.isNotBlank())
+        return buildString {
+            if (!duplicateApp) {
+                append(appLabel)
+                append(" · ")
+            }
+            append(accountName)
+            if (isNeedsReview) {
+                append(" · 待核对")
+            }
+        }
+    }
+}

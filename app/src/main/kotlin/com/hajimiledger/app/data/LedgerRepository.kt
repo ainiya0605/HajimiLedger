@@ -127,7 +127,8 @@ class LedgerRepository(
             categoryName = category?.name ?: if (tx.type == TransactionType.TRANSFER.name) "内部转账" else "未分类",
             accountName = account?.name ?: "默认账户",
             reviewState = ReviewState.valueOf(tx.reviewState),
-            reviewReason = tx.reviewReason?.let { ReviewReason.valueOf(it) }
+            reviewReason = tx.reviewReason?.let { ReviewReason.valueOf(it) },
+            sourceChannel = tx.sourceChannel
         )
     }
 

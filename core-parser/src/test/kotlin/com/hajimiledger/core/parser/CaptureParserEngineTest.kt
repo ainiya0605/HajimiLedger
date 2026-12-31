@@ -1178,4 +1178,71 @@ class CaptureParserEngineTest {
         assertEquals(TransactionType.REFUND, completedAfterApply.type)
         assertEquals(1_990L, completedAfterApply.originalAmountMinor)
     }
+
+    @Test
+    fun `v0_4_5 Alipay incoming transfer notice, bill detail signed income, and next-line recipient`() {
+        // 1. Amount-less Alipay incoming transfer notification extracts sender cleanly
+        val noticeSender = com.hajimiledger.core.parser.rules.AlipayIncomingTransferNotice.extractSenderIfNoAmount(
+            notif(SupportedPackages.ALIPAY, "你收到1笔转账", "江海 已成功向你转了1笔钱，立即查看>>")
+        )
+        assertEquals("江海", noticeSender)
+
+        // 2. Notification WITH an amount MUST return null so normal auto-booking handles it
+        val noticeWithAmt = com.hajimiledger.core.parser.rules.AlipayIncomingTransferNotice.extractSenderIfNoAmount(
+            notif(SupportedPackages.ALIPAY, "你收到1笔转账", "江海 已成功向你转了¥32.40")
+        )
+        assertNull(noticeWithAmt)
+
+        // 3. Alipay bill-detail signed +32.40 INCOME parses with deterministic timestamp key
+        val billIncome = assertMatched(
+            RawCaptureEvent(
+                channel = CaptureChannel.ACCESSIBILITY,
+                packageName = SupportedPackages.ALIPAY,
+                title = "android.widget.FrameLayout",
+                text = "江海\n+32.40\n交易成功\n创建时间\n2026-12-31 23:04:22\n收款方式\n账户余额\n转账备注\n转账\n对方账户\n江海 qia***@126.com\n更多\n账单管理\n账单分类\n转账红包",
+                occurredAtEpochMs = 1_767_193_462_000L,
+                sourceInstanceKey = "acc:view#1"
+            )
+        )
+        assertEquals(TransactionType.INCOME, billIncome.type)
+        assertEquals(3_240L, billIncome.originalAmountMinor)
+        assertEquals("江海", billIncome.merchantNormalized)
+        assertTrue(billIncome.sourceInstanceKey!!.startsWith("ali_bill_in:"))
+
+        // Repeated opening with a different window session key produces the SAME dedup key
+        val billIncomeAgain = assertMatched(
+            RawCaptureEvent(
+                channel = CaptureChannel.ACCESSIBILITY,
+                packageName = SupportedPackages.ALIPAY,
+                title = "android.widget.FrameLayout",
+                text = "江海\n+32.40\n交易成功\n创建时间\n2026-12-31 23:04:22\n收款方式\n账户余额\n对方账户\n江海 qia***@126.com\n账单分类\n转账红包",
+                occurredAtEpochMs = 1_767_193_500_000L,
+                sourceInstanceKey = "acc:view#99"
+            )
+        )
+        assertEquals(billIncome.sourceInstanceKey, billIncomeAgain.sourceInstanceKey)
+
+        // 4. Alipay bill-detail signed -3.00 EXPENSE remains unparsed as requested (#5 skipped)
+        val billExpense = engine.parse(
+            acc(
+                SupportedPackages.ALIPAY,
+                "android.widget.FrameLayout",
+                "超市\n-3.00\n交易成功\n支付时间\n2026-12-31 15:06:47\n付款方式\n工商银行储蓄卡(8601)\n账单分类\n日用百货"
+            )
+        )
+        assertTrue(billExpense is ParseOutcome.Unmatched)
+
+        // 5. Alipay transfer completion page extracts next-line recipient on frame #1
+        val transferOut = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "android.widget.FrameLayout",
+                "转账成功￥33.40\n转账成功\n33.40\n收款方\n小小张(**婷)\n付款方式\n工商银行储蓄卡(8601)\n完成\n回首页"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, transferOut.type)
+        assertEquals(3_340L, transferOut.originalAmountMinor)
+        assertEquals("小小张(**婷)", transferOut.merchantNormalized)
+        assertEquals("工商银行储蓄卡(8601)", transferOut.accountHint)
+    }
 }

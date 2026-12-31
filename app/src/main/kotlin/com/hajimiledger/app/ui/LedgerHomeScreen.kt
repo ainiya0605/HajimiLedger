@@ -59,6 +59,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hajimiledger.app.capture.PermissionHealthChecker
 import com.hajimiledger.app.data.LedgerAnalytics
 import com.hajimiledger.app.data.LedgerRepository
+import com.hajimiledger.app.data.PendingManualPrompt
+import com.hajimiledger.app.data.SourceChannelDisplay
 import com.hajimiledger.app.data.db.MonthlySummaryRow
 import com.hajimiledger.app.data.db.TransactionEntity
 import com.hajimiledger.app.ui.theme.HajimiIcons
@@ -78,7 +80,7 @@ private enum class LedgerFilter(val label: String) {
     EXPENSE("支出"),
     INCOME("收入"),
     REFUND("退款"),
-    TRANSFER("转账"),
+    TRANSFER("互转"),
     FOREIGN("外币")
 }
 
@@ -94,6 +96,9 @@ fun LedgerHomeScreen(
     showScreenshotHint: Boolean,
     onDismissScreenshotHint: () -> Unit,
     onShowMessage: (String) -> Unit,
+    pendingManualPrompts: List<PendingManualPrompt> = emptyList(),
+    onRecordPendingPrompt: (PendingManualPrompt) -> Unit = {},
+    onDismissPendingPrompt: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -327,6 +332,68 @@ fun LedgerHomeScreen(
                                 hajimiColors.incomeText
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        // Pending manual-entry reminders (WeChat red-packet/transfer & Alipay incoming transfer without amount)
+        if (pendingManualPrompts.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "待补记（${pendingManualPrompts.size} 笔）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        for (prompt in pendingManualPrompts.take(3)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = prompt.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = prompt.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TextButton(
+                                        onClick = { onDismissPendingPrompt(prompt.id) },
+                                        modifier = Modifier.heightIn(min = 36.dp)
+                                    ) {
+                                        Text("忽略")
+                                    }
+                                    TextButton(
+                                        onClick = { onRecordPendingPrompt(prompt) },
+                                        modifier = Modifier.heightIn(min = 36.dp)
+                                    ) {
+                                        Text("去记")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -962,7 +1029,7 @@ internal fun TransactionRowCard(
     val badgeChar = when (txType) {
         TransactionType.TRANSFER -> "转"
         TransactionType.REFUND -> "退"
-        else -> HajimiIcons.categoryGlyph(categoryName ?: tx.type)
+        else -> SourceChannelDisplay.glyph(tx.sourceChannel)
     }
 
     Card(
@@ -1001,15 +1068,19 @@ internal fun TransactionRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtitle = buildString {
-                    if (txType != TransactionType.TRANSFER && categoryName != null) {
-                        append(categoryName)
-                        append(" · ")
+                val subtitle = if (txType == TransactionType.TRANSFER) {
+                    buildString {
+                        append(accountName)
+                        if (tx.reviewState == ReviewState.NEEDS_REVIEW.name) {
+                            append(" · 待核对")
+                        }
                     }
-                    append(accountName)
-                    if (tx.reviewState == ReviewState.NEEDS_REVIEW.name) {
-                        append(" · 待核对")
-                    }
+                } else {
+                    SourceChannelDisplay.formatSubtitle(
+                        sourceChannel = tx.sourceChannel,
+                        accountName = accountName,
+                        isNeedsReview = tx.reviewState == ReviewState.NEEDS_REVIEW.name
+                    )
                 }
                 Text(
                     text = subtitle,

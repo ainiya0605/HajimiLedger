@@ -78,6 +78,10 @@ class MainActivity : ComponentActivity() {
         private set
     internal var manualEntryInitialType by mutableStateOf<TransactionType?>(null)
         private set
+    private var manualEntryPromptId by mutableStateOf("")
+    private var manualEntryAccountKeyword by mutableStateOf("")
+    private var manualEntryMerchantHint by mutableStateOf("")
+    private var manualEntryNoteHint by mutableStateOf("")
 
     private var lastStoppedAtMs: Long = 0L
     private var initialLockEvaluated: Boolean = false
@@ -303,7 +307,13 @@ class MainActivity : ComponentActivity() {
                                     selectedMonth = selectedMonth,
                                     onChangeMonth = { selectedMonth = it },
                                     onEditTransaction = { txId -> editingTransactionId = txId },
-                                    onOpenManualEntry = { manualEntryInitialType = TransactionType.EXPENSE },
+                                    onOpenManualEntry = {
+                                        manualEntryPromptId = ""
+                                        manualEntryAccountKeyword = ""
+                                        manualEntryMerchantHint = ""
+                                        manualEntryNoteHint = ""
+                                        manualEntryInitialType = TransactionType.EXPENSE
+                                    },
                                     onOpenPermissions = {
                                         selectedTab = 3
                                         settingsSubPage = SettingsSubPage.PERMISSIONS
@@ -317,6 +327,17 @@ class MainActivity : ComponentActivity() {
                                         scope.launch { container.preferencesStore.setScreenshotTipDismissed(true) }
                                     },
                                     onShowMessage = showToast,
+                                    pendingManualPrompts = container.pendingManualPromptStore.promptsFlow.collectAsState().value,
+                                    onRecordPendingPrompt = { prompt ->
+                                        manualEntryPromptId = prompt.id
+                                        manualEntryAccountKeyword = prompt.accountKeyword
+                                        manualEntryMerchantHint = prompt.merchantHint
+                                        manualEntryNoteHint = prompt.noteHint
+                                        manualEntryInitialType = prompt.initialType
+                                    },
+                                    onDismissPendingPrompt = { id ->
+                                        container.pendingManualPromptStore.dismiss(id)
+                                    },
                                     modifier = Modifier.padding(innerPadding)
                                 )
                                 1 -> StatsScreen(
@@ -351,11 +372,24 @@ class MainActivity : ComponentActivity() {
                             }
 
                             manualEntryInitialType?.let { initType ->
+                                val activePromptId = manualEntryPromptId
                                 ManualTransactionDialog(
                                     repository = container.repository,
                                     initialType = initType,
-                                    onDismiss = { manualEntryInitialType = null },
+                                    initialAccountKeyword = manualEntryAccountKeyword,
+                                    initialMerchant = manualEntryMerchantHint,
+                                    initialNote = manualEntryNoteHint,
+                                    onDismiss = {
+                                        manualEntryInitialType = null
+                                        manualEntryPromptId = ""
+                                        manualEntryAccountKeyword = ""
+                                        manualEntryMerchantHint = ""
+                                        manualEntryNoteHint = ""
+                                    },
                                     onBooked = { txIds, formattedAmount ->
+                                        if (activePromptId.isNotEmpty()) {
+                                            container.pendingManualPromptStore.dismiss(activePromptId)
+                                        }
                                         selectedMonth = YearMonth.now()
                                         scope.launch {
                                             val result = snackbarHostState.showSnackbar(
@@ -469,6 +503,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         showRecentsPrivacyCover = false
+        (application as? HajimiLedgerApp)?.container?.pendingManualPromptStore?.refresh()
         if (currentAllowScreenshot) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
@@ -522,9 +557,17 @@ class MainActivity : ComponentActivity() {
         val manualTypeRaw = intent.getStringExtra(BookingNotificationManager.EXTRA_OPEN_MANUAL_ENTRY)
         if (!manualTypeRaw.isNullOrBlank()) {
             selectedTab = 0
+            manualEntryPromptId = intent.getStringExtra(BookingNotificationManager.EXTRA_MANUAL_PROMPT_ID).orEmpty()
+            manualEntryAccountKeyword = intent.getStringExtra(BookingNotificationManager.EXTRA_MANUAL_ACCOUNT_KEYWORD).orEmpty()
+            manualEntryMerchantHint = intent.getStringExtra(BookingNotificationManager.EXTRA_MANUAL_MERCHANT_HINT).orEmpty()
+            manualEntryNoteHint = intent.getStringExtra(BookingNotificationManager.EXTRA_MANUAL_NOTE_HINT).orEmpty()
             manualEntryInitialType = TransactionType.entries.firstOrNull { it.name == manualTypeRaw }
                 ?: TransactionType.EXPENSE
             intent.removeExtra(BookingNotificationManager.EXTRA_OPEN_MANUAL_ENTRY)
+            intent.removeExtra(BookingNotificationManager.EXTRA_MANUAL_PROMPT_ID)
+            intent.removeExtra(BookingNotificationManager.EXTRA_MANUAL_ACCOUNT_KEYWORD)
+            intent.removeExtra(BookingNotificationManager.EXTRA_MANUAL_MERCHANT_HINT)
+            intent.removeExtra(BookingNotificationManager.EXTRA_MANUAL_NOTE_HINT)
         }
     }
 }

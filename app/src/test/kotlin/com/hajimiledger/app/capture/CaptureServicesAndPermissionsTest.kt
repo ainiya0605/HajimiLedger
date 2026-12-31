@@ -466,11 +466,12 @@ class CaptureServicesAndPermissionsTest {
                 categoryName = "AI与订阅",
                 accountName = "招行全币种卡",
                 reviewState = ReviewState.CONFIRMED,
-                reviewReason = null
+                reviewReason = null,
+                sourceChannel = com.hajimiledger.core.model.SourceChannel.FOREIGN_CARD.name
             ),
             isMergedUpdate = false
         )
-        assertEquals("已自动记账 · AI与订阅 -$20.00", usdTitle)
+        assertEquals("已自动记账 · 外币卡 -$20.00", usdTitle)
 
         val reviewTitle = BookingNotificationManager.formatNotificationTitle(
             TransactionDisplayInfo(
@@ -483,11 +484,12 @@ class CaptureServicesAndPermissionsTest {
                 categoryName = "餐饮",
                 accountName = "微信零钱",
                 reviewState = ReviewState.NEEDS_REVIEW,
-                reviewReason = ReviewReason.POSSIBLE_DUPLICATE
+                reviewReason = ReviewReason.POSSIBLE_DUPLICATE,
+                sourceChannel = com.hajimiledger.core.model.SourceChannel.WECHAT_PAY.name
             ),
             isMergedUpdate = false
         )
-        assertEquals("待核对（疑似重复） · 餐饮 -¥9.90", reviewTitle)
+        assertEquals("待核对（疑似重复） · 微信 -¥9.90", reviewTitle)
     }
 
     @Test

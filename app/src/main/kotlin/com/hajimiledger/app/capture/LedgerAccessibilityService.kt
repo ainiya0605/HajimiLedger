@@ -135,10 +135,17 @@ class LedgerAccessibilityService : AccessibilityService() {
                         }.getOrDefault(false)
                         if (!alreadyBooked) {
                             app.container.diagnosticLogger.log("WX_PROMPT", "kind=${actionKind.name}")
-                            app.container.bookingNotificationManager.notifyManualEntryReminder(
-                                title = "检测到刚发出${actionKind.label} · 点此记一笔",
-                                detail = "微信 8.0.81+ 不向第三方提供红包/转账金额，点开快速填个数字即可。",
-                                initialType = TransactionType.EXPENSE
+                            val title = when (actionKind) {
+                                WeChatActionPromptTracker.ActionKind.RED_PACKET -> "刚发了微信红包"
+                                WeChatActionPromptTracker.ActionKind.TRANSFER -> "刚发起微信转账"
+                            }
+                            app.container.postManualEntryReminder(
+                                title = title,
+                                detail = "没法直接看到金额，点这里补记一下",
+                                initialType = TransactionType.EXPENSE,
+                                accountKeyword = "微信",
+                                merchantHint = "",
+                                noteHint = actionKind.label
                             )
                         }
                     }

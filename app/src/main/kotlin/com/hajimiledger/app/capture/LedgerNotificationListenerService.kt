@@ -5,12 +5,15 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.hajimiledger.app.HajimiLedgerApp
 import com.hajimiledger.core.model.CaptureChannel
+import com.hajimiledger.core.model.TransactionType
 import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.SupportedPackages
+import com.hajimiledger.core.parser.rules.AlipayIncomingTransferNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 
@@ -48,6 +51,30 @@ class LedgerNotificationListenerService : NotificationListenerService() {
             "pkg=${rawEvent.packageName} title=${rawEvent.title} text=${rawEvent.text}"
         )
         if (app == null) return
+        val alipaySender = AlipayIncomingTransferNotice.extractSenderIfNoAmount(rawEvent)
+        if (alipaySender != null) {
+            serviceScope.launch {
+                val enabled = runCatching {
+                    app.container.preferencesStore.preferencesFlow.first().autoCaptureEnabled
+                }.getOrDefault(true)
+                if (!enabled) return@launch
+                val title = if (alipaySender.isNotEmpty()) {
+                    "收到一笔支付宝转账（$alipaySender）"
+                } else {
+                    "收到一笔支付宝转账"
+                }
+                app.container.diagnosticLogger.log("ALI_IN_PROMPT", "sender=$alipaySender")
+                app.container.postManualEntryReminder(
+                    title = title,
+                    detail = "没法直接看到金额，点这里补记一下",
+                    initialType = TransactionType.INCOME,
+                    accountKeyword = "支付宝",
+                    merchantHint = alipaySender,
+                    noteHint = "支付宝收款"
+                )
+            }
+            return
+        }
         serviceScope.launch {
             runCatching {
                 app.container.captureOrchestrator.process(rawEvent)

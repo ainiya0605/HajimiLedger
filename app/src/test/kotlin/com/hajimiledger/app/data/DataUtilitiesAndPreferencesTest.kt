@@ -87,4 +87,50 @@ class DataUtilitiesAndPreferencesTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `SourceChannelDisplay avoids duplicate app names and PendingManualPromptStore persists dedup and expires`() {
+        assertEquals("微信零钱", SourceChannelDisplay.formatSubtitle("WECHAT_PAY", "微信零钱", false))
+        assertEquals("支付宝 · 工商银行储蓄卡(8601)", SourceChannelDisplay.formatSubtitle("ALIPAY", "工商银行储蓄卡(8601)", false))
+        assertEquals("支付宝 · 工商银行储蓄卡(8601) · 待核对", SourceChannelDisplay.formatSubtitle("ALIPAY", "工商银行储蓄卡(8601)", true))
+        assertEquals("微信零钱", SourceChannelDisplay.formatSubtitle("MANUAL", "微信零钱", false))
+
+        var fakeNow = 1_700_000_000_000L
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val promptStore = PendingManualPromptStore(context, clockEpochMs = { fakeNow })
+        promptStore.clearAll()
+
+        val first = promptStore.addPrompt(
+            title = "刚发了微信红包",
+            detail = "没法直接看到金额，点这里补记一下",
+            initialType = com.hajimiledger.core.model.TransactionType.EXPENSE,
+            accountKeyword = "微信",
+            noteHint = "微信红包"
+        )
+        // Duplicate within 20s returns same item
+        val dup = promptStore.addPrompt(
+            title = "刚发了微信红包",
+            detail = "没法直接看到金额，点这里补记一下",
+            initialType = com.hajimiledger.core.model.TransactionType.EXPENSE,
+            accountKeyword = "微信",
+            noteHint = "微信红包"
+        )
+        assertEquals(first.id, dup.id)
+        assertEquals(1, promptStore.promptsFlow.value.size)
+
+        // Dismiss removes it
+        promptStore.dismiss(first.id)
+        assertTrue(promptStore.promptsFlow.value.isEmpty())
+
+        // Expiration after 24h
+        promptStore.addPrompt(
+            title = "收到一笔支付宝转账（江海）",
+            detail = "没法直接看到金额，点这里补记一下",
+            initialType = com.hajimiledger.core.model.TransactionType.INCOME,
+            accountKeyword = "支付宝",
+            merchantHint = "江海"
+        )
+        fakeNow += PendingManualPromptStore.TTL_MS + 1_000L
+        assertTrue(promptStore.refresh().isEmpty())
+    }
 }

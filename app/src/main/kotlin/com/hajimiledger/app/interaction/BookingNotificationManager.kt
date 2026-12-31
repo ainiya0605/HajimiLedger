@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.hajimiledger.app.MainActivity
 import com.hajimiledger.app.R
 import com.hajimiledger.app.capture.BookingNotifier
+import com.hajimiledger.app.data.SourceChannelDisplay
 import com.hajimiledger.app.data.TransactionDisplayInfo
 import com.hajimiledger.core.model.CurrencySpec
 import com.hajimiledger.core.model.ReviewReason
@@ -76,7 +77,11 @@ class BookingNotificationManager(
     fun notifyManualEntryReminder(
         title: String,
         detail: String,
-        initialType: TransactionType = TransactionType.EXPENSE
+        initialType: TransactionType = TransactionType.EXPENSE,
+        promptId: String = "",
+        accountKeyword: String = "",
+        merchantHint: String = "",
+        noteHint: String = ""
     ) {
         if (!canPostNotifications()) return
         ensureNotificationChannel()
@@ -84,6 +89,10 @@ class BookingNotificationManager(
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_MANUAL_ENTRY, initialType.name)
+            if (promptId.isNotEmpty()) putExtra(EXTRA_MANUAL_PROMPT_ID, promptId)
+            if (accountKeyword.isNotEmpty()) putExtra(EXTRA_MANUAL_ACCOUNT_KEYWORD, accountKeyword)
+            if (merchantHint.isNotEmpty()) putExtra(EXTRA_MANUAL_MERCHANT_HINT, merchantHint)
+            if (noteHint.isNotEmpty()) putExtra(EXTRA_MANUAL_NOTE_HINT, noteHint)
         }
         val openPending = PendingIntent.getActivity(
             context,
@@ -197,6 +206,10 @@ class BookingNotificationManager(
         const val EXTRA_EDIT_TRANSACTION_ID: String = "extra_edit_transaction_id"
         const val EXTRA_OPEN_TAB: String = "extra_open_tab"
         const val EXTRA_OPEN_MANUAL_ENTRY: String = "extra_open_manual_entry"
+        const val EXTRA_MANUAL_PROMPT_ID: String = "extra_manual_prompt_id"
+        const val EXTRA_MANUAL_ACCOUNT_KEYWORD: String = "extra_manual_account_keyword"
+        const val EXTRA_MANUAL_MERCHANT_HINT: String = "extra_manual_merchant_hint"
+        const val EXTRA_MANUAL_NOTE_HINT: String = "extra_manual_note_hint"
         const val TAB_LOGS: String = "logs"
 
         private const val BOOKING_NOTIF_BASE_ID: Int = 10_000
@@ -231,7 +244,8 @@ class BookingNotificationManager(
                 isMergedUpdate -> "已补全记账"
                 else -> "已自动记账"
             }
-            return "$prefix · ${info.categoryName} $amountDisplay"
+            val appLabel = SourceChannelDisplay.label(info.sourceChannel)
+            return "$prefix · $appLabel $amountDisplay"
         }
     }
 }
