@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.hajimiledger.core.parser.SupportedPackages
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -34,6 +36,9 @@ class AppPreferencesStore(
             ?.let { raw -> AppThemeStyle.entries.firstOrNull { it.name == raw } }
             ?: AppThemeStyle.WARM_CREAM
         val lockTimeout = (prefs[KEY_APP_LOCK_TIMEOUT_MINUTES] ?: 0).coerceIn(0, 60)
+        val enabledOptionalAcc = prefs[KEY_ENABLED_OPTIONAL_ACC_PACKAGES]
+            ?.intersect(SupportedPackages.OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES)
+            ?: emptySet()
         AppPreferences(
             autoCaptureEnabled = prefs[KEY_AUTO_CAPTURE_ENABLED] ?: true,
             interactionMode = mode,
@@ -45,7 +50,8 @@ class AppPreferencesStore(
             appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
             appLockTimeoutMinutes = lockTimeout,
             allowScreenshot = prefs[KEY_ALLOW_SCREENSHOT] ?: false,
-            hideInRecents = prefs[KEY_HIDE_IN_RECENTS] ?: true
+            hideInRecents = prefs[KEY_HIDE_IN_RECENTS] ?: true,
+            enabledOptionalAccessibilityPackages = enabledOptionalAcc
         )
     }
 
@@ -97,6 +103,21 @@ class AppPreferencesStore(
         dataStore.edit { it[KEY_HIDE_IN_RECENTS] = hide }
     }
 
+    suspend fun setOptionalAccessibilityPackagesEnabled(packages: Set<String>, enabled: Boolean) {
+        val valid = packages.intersect(SupportedPackages.OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES)
+        if (valid.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_ENABLED_OPTIONAL_ACC_PACKAGES]
+                ?.intersect(SupportedPackages.OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES)
+                .orEmpty()
+            prefs[KEY_ENABLED_OPTIONAL_ACC_PACKAGES] = if (enabled) {
+                current + valid
+            } else {
+                current - valid
+            }
+        }
+    }
+
     companion object {
         private val KEY_AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
         private val KEY_INTERACTION_MODE = stringPreferencesKey("interaction_mode")
@@ -109,5 +130,6 @@ class AppPreferencesStore(
         private val KEY_APP_LOCK_TIMEOUT_MINUTES = intPreferencesKey("app_lock_timeout_minutes")
         private val KEY_ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")
         private val KEY_HIDE_IN_RECENTS = booleanPreferencesKey("hide_in_recents")
+        private val KEY_ENABLED_OPTIONAL_ACC_PACKAGES = stringSetPreferencesKey("enabled_optional_accessibility_packages")
     }
 }

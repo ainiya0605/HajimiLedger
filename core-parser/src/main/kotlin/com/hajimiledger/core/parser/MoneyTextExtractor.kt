@@ -231,6 +231,85 @@ object MoneyTextExtractor {
         return extractPrimaryCnyMoney(withoutBalance)
     }
 
+    private val STRICT_REFUND_HEADER_LINE_REGEX = Regex(
+        "^(?:退款成功|退款已到账|退款完成|已原路退回|退款到账)$"
+    )
+
+    private val STRICT_EXPENSE_HEADER_LINE_REGEX = Regex(
+        "^(?:支付成功|付款成功|下单成功|扣款成功|买家已付款|交易成功|成功付款)$"
+    )
+
+    /**
+     * Strict CNY refund extractor for noisy ecommerce Accessibility screens.
+     * NEVER falls back to scanning arbitrary lines on the screen (prevents grabbing promo banners
+     * like "限时秒杀 1元专区" when a chat/feed message contains inline refund wording).
+     */
+    fun extractStrictRefundCnyMoney(text: String): ExtractedMoney? {
+        val withoutBalance = stripBalanceClauses(text)
+        REFUND_AMOUNT_LABEL_REGEX.find(withoutBalance)?.let { match ->
+            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1], requirePositive = false)
+            if (minor != null) {
+                return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+            }
+        }
+        REFUND_MARKER_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val rawNum = match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            if (rawNum.isNotEmpty()) {
+                val minor = parseSafe(CurrencySpec.CNY, rawNum, requirePositive = false)
+                if (minor != null) {
+                    return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+                }
+            }
+        }
+        return extractAdjacentStandaloneAmount(withoutBalance, STRICT_REFUND_HEADER_LINE_REGEX)
+    }
+
+    /**
+     * Strict CNY expense extractor for noisy ecommerce Accessibility screens.
+     * Accepts only explicit payment labels, amounts attached directly to completion headers,
+     * or a standalone amount within 3 lines beneath an exact completion header line.
+     */
+    fun extractStrictExpenseCnyMoney(text: String): ExtractedMoney? {
+        val withoutBalance = stripBalanceClauses(text)
+        ACTUAL_PAID_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val minor = parseSafe(CurrencySpec.CNY, match.groupValues[1], requirePositive = false)
+            if (minor != null) {
+                return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+            }
+        }
+        PAYMENT_SUCCESS_CNY_REGEX.find(withoutBalance)?.let { match ->
+            val rawNum = match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            if (rawNum.isNotEmpty()) {
+                val minor = parseSafe(CurrencySpec.CNY, rawNum, requirePositive = false)
+                if (minor != null) {
+                    return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+                }
+            }
+        }
+        return extractAdjacentStandaloneAmount(withoutBalance, STRICT_EXPENSE_HEADER_LINE_REGEX)
+    }
+
+    private fun extractAdjacentStandaloneAmount(text: String, headerRegex: Regex): ExtractedMoney? {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        for (idx in lines.indices) {
+            if (!headerRegex.matches(lines[idx])) continue
+            val end = minOf(lines.lastIndex, idx + 3)
+            for (nextIdx in (idx + 1)..end) {
+                val candidateLine = lines[nextIdx]
+                if (DISCOUNT_CLAUSE_REGEX.containsMatchIn(candidateLine)) continue
+                val amountMatch = STANDALONE_CNY_AMOUNT_REGEX.matchEntire(candidateLine) ?: continue
+                val rawNum = amountMatch.groupValues[1].ifEmpty { amountMatch.groupValues[2] }
+                val minor = parseSafe(CurrencySpec.CNY, rawNum, requirePositive = false) ?: continue
+                return if (minor > 0L) ExtractedMoney(minor, CurrencySpec.CNY) else null
+            }
+        }
+        return null
+    }
+
     fun extractPrimaryCnyMoney(text: String): ExtractedMoney? {
         val withoutBalance = stripBalanceClauses(text)
         val isJpyContext = JPY_SYMBOL_HINT_REGEX.containsMatchIn(withoutBalance)

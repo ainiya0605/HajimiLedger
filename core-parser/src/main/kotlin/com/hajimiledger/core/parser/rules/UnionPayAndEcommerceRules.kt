@@ -181,7 +181,13 @@ private fun parseEcommerceEvent(
 
     if (MoneyTextExtractor.isExplicitZeroAmountPayment(combined)) return null
 
-    val money = if (type == TransactionType.REFUND) {
+    val money = if (requireStrongHeader) {
+        if (type == TransactionType.REFUND) {
+            MoneyTextExtractor.extractStrictRefundCnyMoney(event.text) ?: return null
+        } else {
+            MoneyTextExtractor.extractStrictExpenseCnyMoney(event.text) ?: return null
+        }
+    } else if (type == TransactionType.REFUND) {
         MoneyTextExtractor.extractRefundCnyMoney(combined) ?: return null
     } else {
         MoneyTextExtractor.extractPrimaryCnyMoney(combined) ?: return null
@@ -189,10 +195,11 @@ private fun parseEcommerceEvent(
     if (money.amountMinor <= 0L) return null
     val defaultMerchant = defaultEcommerceMerchant(event.packageName, sourceChannel)
 
+    // On ecommerce Accessibility screens, NEVER blind-scan the first arbitrary non-noise line
+    // (avoids grabbing logistics messages like "您的商品已存放至菜鸟驿站代收点").
     val extractedMerchant = RuleExtractHelpers.extractLabeledMerchant(combined)
         ?: Regex("【([^】]{2,28})】").find(event.text)?.groupValues?.get(1)
         ?: Regex("您在([^\\s，,。下单]{2,28})(?:下单|购买|消费)").find(combined)?.groupValues?.get(1)
-        ?: (if (requireStrongHeader) RuleExtractHelpers.extractSafeReceiptMerchant(event.text) else null)
         ?: defaultMerchant
 
     val normalized = MerchantNormalizer.normalize(extractedMerchant).ifEmpty { defaultMerchant }

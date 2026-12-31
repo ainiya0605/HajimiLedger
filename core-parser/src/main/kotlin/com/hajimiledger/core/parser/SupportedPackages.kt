@@ -97,20 +97,36 @@ object SupportedPackages {
     )
 
     /**
-     * Payment, wallet, and shopping/food-delivery package whitelist for AccessibilityService.
-     * Deliberately excludes all bank apps and system SMS apps to avoid triggering bank security
-     * warnings and to preserve minimal-privilege isolation.
+     * Core wallet/payment apps enabled by default for AccessibilityService.
      */
-    val ACCESSIBILITY_WHITELIST: Set<String> = buildSet {
-        add(WECHAT)
-        add(ALIPAY)
-        add(UNIONPAY)
+    val DEFAULT_ACCESSIBILITY_PACKAGES: Set<String> = setOf(
+        WECHAT,
+        ALIPAY,
+        UNIONPAY
+    )
+
+    /**
+     * Shopping and food-delivery packages supported by AccessibilityService on an opt-in basis.
+     * Notifications remain enabled by default for all of them; Accessibility defaults to OFF
+     * because feeds/chats/promotions inside shopping apps are noisy unless explicitly enabled.
+     */
+    val OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES: Set<String> = buildSet {
         addAll(MEITUAN_PACKAGES)
         add(JD)
         add(PDD)
         addAll(DOUYIN_PACKAGES)
         addAll(TAOBAO_PACKAGES)
         addAll(OTHER_ECOMMERCE_PACKAGES)
+    }
+
+    /**
+     * Payment, wallet, and shopping/food-delivery package whitelist for AccessibilityService.
+     * Deliberately excludes all bank apps and system SMS apps to avoid triggering bank security
+     * warnings and to preserve minimal-privilege isolation.
+     */
+    val ACCESSIBILITY_WHITELIST: Set<String> = buildSet {
+        addAll(DEFAULT_ACCESSIBILITY_PACKAGES)
+        addAll(OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES)
     }
 
     val NOTIFICATION_WHITELIST: Set<String> = buildSet {

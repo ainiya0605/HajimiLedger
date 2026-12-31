@@ -40,7 +40,8 @@ data class AppPreferences(
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMinutes: Int = 0,
     val allowScreenshot: Boolean = false,
-    val hideInRecents: Boolean = true
+    val hideInRecents: Boolean = true,
+    val enabledOptionalAccessibilityPackages: Set<String> = emptySet()
 ) {
     companion object {
         const val MIN_FLOATING_COUNTDOWN_SECONDS: Int = 3

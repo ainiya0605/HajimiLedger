@@ -44,6 +44,7 @@ import com.hajimiledger.app.capture.PermissionHealthChecker
 import com.hajimiledger.app.data.AppPreferences
 import com.hajimiledger.app.data.AppPreferencesStore
 import com.hajimiledger.app.data.InteractionMode
+import com.hajimiledger.core.parser.SupportedPackages
 import kotlinx.coroutines.launch
 
 @Composable
@@ -233,9 +234,9 @@ fun PermissionHealthScreen(
         PermissionItemCard(
             title = "2. 无障碍服务（推荐，可单独开关）",
             description = if (detectedProfile == AndroidOemProfile.COLOROS) {
-                "支持微信/支付宝/云闪付及淘宝、天猫、闲鱼、京东、拼多多、美团、饿了么、大众点评、抖音、得物、小红书、唯品会完成页（不含银行 App，避免触发风控）。ColorOS 退出后若自动关闭，请先开启「耗电管理 → 允许完全后台行为」。"
+                "默认仅开启微信/支付宝/云闪付完成页监听（不含银行 App，避免触发风控）。购物/外卖平台默认只走通知监听，如需无障碍补漏可在下方按 App 单独开启。ColorOS 退出后若自动关闭，请先开启「耗电管理 → 允许完全后台行为」。"
             } else {
-                "支持微信/支付宝/云闪付及主流购物/外卖平台完成页（不含银行 App，避免触发风控），严格跳过密码框。"
+                "默认仅开启微信/支付宝/云闪付完成页监听（不含银行 App，避免触发风控），严格跳过密码框。购物/外卖平台如需无障碍补漏可在下方按 App 开启。"
             },
             granted = health.accessibilityServiceEnabled,
             connectedWarning = health.accessibilityServiceEnabled && !health.accessibilityServiceConnected,
@@ -245,6 +246,15 @@ fun PermissionHealthScreen(
                     context,
                     PermissionHealthChecker.accessibilitySettingsIntent()
                 )
+            }
+        )
+
+        OptionalEcommerceAccessibilityCard(
+            enabledPackages = prefs.enabledOptionalAccessibilityPackages,
+            onToggleGroup = { packages, checked ->
+                scope.launch {
+                    preferencesStore.setOptionalAccessibilityPackagesEnabled(packages, checked)
+                }
             }
         )
 
@@ -308,8 +318,8 @@ fun PermissionHealthScreen(
                 )
                 Text(
                     text = "• 微信：打开「微信支付」公众号通知，且系统允许微信显示通知详情（微信 8.0.81+ 已限制无障碍节点读取，主要依赖通知通道）。\n" +
-                        "• 银行卡/信用卡：在银行 App 开启免费「动账推送」，或在微信关注银行官方公众号提醒。\n" +
-                        "• 购物/外卖平台：已接入无障碍 + 通知双通道；关通知时停在付款/退款完成页也可识别，开通知更稳。",
+                        "• 银行卡/信用卡：在银行 App 开启免费「动账推送」（可设为静默通知防打扰），或在微信关注银行官方公众号提醒。\n" +
+                        "• 购物/外卖平台：默认仅走通知栏监听（静默通知可用），最干净防误记；如需无障碍补漏请在上方按 App 手动勾选。",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -325,6 +335,59 @@ fun PermissionHealthScreen(
                     android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun OptionalEcommerceAccessibilityCard(
+    enabledPackages: Set<String>,
+    onToggleGroup: (Set<String>, Boolean) -> Unit
+) {
+    val groups = remember {
+        listOf(
+            "拼多多" to setOf(SupportedPackages.PDD),
+            "淘宝 / 天猫 / 闲鱼" to SupportedPackages.TAOBAO_PACKAGES,
+            "京东" to setOf(SupportedPackages.JD),
+            "美团 / 美团外卖" to SupportedPackages.MEITUAN_PACKAGES,
+            "饿了么" to setOf(SupportedPackages.ELEME),
+            "大众点评" to setOf(SupportedPackages.DIANPING),
+            "抖音 / 极速版" to SupportedPackages.DOUYIN_PACKAGES,
+            "得物" to setOf(SupportedPackages.DEWU),
+            "小红书" to setOf(SupportedPackages.XIAOHONGSHU),
+            "唯品会" to setOf(SupportedPackages.VIPSHOP)
+        )
+    }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "购物 / 外卖无障碍补漏（默认关闭）",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                text = "这些平台通知栏监听已默认开启（支持静默通知）。因聊天/广告页容易干扰无障碍扫屏，建议仅在关闭某平台通知后按需开启；切换后立即生效，无需重开系统无障碍。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for ((label, pkgs) in groups) {
+                    val checked = pkgs.all { it in enabledPackages }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = { onToggleGroup(pkgs, it) }
+                        )
+                    }
+                }
+            }
         }
     }
 }

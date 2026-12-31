@@ -324,6 +324,27 @@ class CaptureServicesAndPermissionsTest {
                 SupportedPackages.PDD
             )
         )
+        // Exact PDD "聊天" tab with "[官方]" badge, collapsed history, promo banner, and bottom bar MUST return null
+        assertNull(
+            AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(
+                listOf(
+                    "聊天", "限时秒杀 1元专区", "物流助手 官方", "您的商品已存放至菜鸟驿站代收点",
+                    "交易通知 官方", "尊敬的用户，您的3.60元退款已退款成功。",
+                    "Gent的网店34", "退款成功通知", "已折叠3天前的消息",
+                    "首页", "多多视频", "领大额券", "聊天", "个人中心"
+                ),
+                SupportedPackages.PDD
+            )
+        )
+        // Per-app Accessibility opt-in policy: core wallets default ON; ecommerce defaults OFF; banks/SMS ALWAYS OFF
+        assertTrue(LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.WECHAT, emptySet()))
+        assertTrue(LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.ALIPAY, emptySet()))
+        assertTrue(LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.UNIONPAY, emptySet()))
+        assertTrue(!LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.PDD, emptySet()))
+        assertTrue(!LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.TAOBAO, emptySet()))
+        assertTrue(LedgerAccessibilityService.isPackageEnabledForAccessibility(SupportedPackages.PDD, setOf(SupportedPackages.PDD)))
+        assertTrue(!LedgerAccessibilityService.isPackageEnabledForAccessibility("cmb.pb", setOf("cmb.pb")))
+        assertTrue(!LedgerAccessibilityService.isPackageEnabledForAccessibility("com.oplus.mms", setOf("com.oplus.mms")))
     }
 
     @Test

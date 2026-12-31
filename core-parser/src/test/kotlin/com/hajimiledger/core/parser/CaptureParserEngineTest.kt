@@ -1044,7 +1044,8 @@ class CaptureParserEngineTest {
         )
         assertTrue("Mixed-title refund history must stay Unmatched, got $mixedHistory", mixedHistory is ParseOutcome.Unmatched)
 
-        // Genuine completion page with CTA buttons like "查看我的订单" / "申请退款/售后" and color-word merchant MUST still match
+        // Genuine completion page with CTA buttons like "查看我的订单" / "申请退款/售后" still matches;
+        // without an explicit merchant label, ecommerce Accessibility safely defaults to platform name.
         val liveWithCta = assertMatched(
             acc(
                 SupportedPackages.TAOBAO,
@@ -1054,7 +1055,59 @@ class CaptureParserEngineTest {
         )
         assertEquals(TransactionType.EXPENSE, liveWithCta.type)
         assertEquals(4_500L, liveWithCta.originalAmountMinor)
-        assertEquals("小白色彩旗舰店", liveWithCta.merchantNormalized)
+        assertEquals("淘宝", liveWithCta.merchantNormalized)
+
+        val labeledColorMerchant = assertMatched(
+            acc(
+                SupportedPackages.TAOBAO,
+                "下单成功",
+                "下单成功\n商户：小白色彩旗舰店\n¥45.00"
+            )
+        )
+        assertEquals("小白色彩旗舰店", labeledColorMerchant.merchantNormalized)
+
+        // Exact PDD "聊天" tab real-world screenshot (with AND without promo banner) MUST NEVER match!
+        val pddChatFull = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "聊天\n限时秒杀 1元专区\n仅限1件\n开心收下\n物流助手 官方\n09:41\n您的商品已存放至菜鸟驿站代收点\n交易通知 官方\n02:58\n尊敬的用户，您的3.60元退款已退款成功。\nGent的网店34\n02:14\n退款成功通知\n多多支付 官方\n02:14\n退款到账通知\n已折叠3天前的消息\n展开\n大促价¥3.52\n¥20.72\n首页\n多多视频\n领大额券\n聊天\n个人中心"
+            )
+        )
+        assertTrue("Full PDD 聊天 tab must stay Unmatched, got $pddChatFull", pddChatFull is ParseOutcome.Unmatched)
+
+        // Even WITHOUT "聊天" / "交易通知" / bottom tabs, inline refund text + promo banner MUST NOT grab 1元 or 3.60元
+        val inlinePromoTrap = engine.parse(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "限时秒杀 1元专区\n尊敬的用户，您的3.60元退款已退款成功。"
+            )
+        )
+        assertTrue("Inline refund + promo banner must not fall back to blind scan, got $inlinePromoTrap", inlinePromoTrap is ParseOutcome.Unmatched)
+
+        // Even if logistics noise sits above a real explicit refund receipt, merchant MUST default to 拼多多 (never 菜鸟驿站)
+        val noBlindMerchant = assertMatched(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "您的商品已存放至菜鸟驿站代收点\n退款成功\n退款金额 ¥3.60"
+            )
+        )
+        assertEquals(TransactionType.REFUND, noBlindMerchant.type)
+        assertEquals(360L, noBlindMerchant.originalAmountMinor)
+        assertEquals("拼多多", noBlindMerchant.merchantNormalized)
+
+        // Genuine completion page with a customer-service "聊天" button and a "首页" button (only 2 nav words) MUST still match
+        val receiptWithChatButton = assertMatched(
+            acc(
+                SupportedPackages.PDD,
+                "拼多多",
+                "退款成功\n退款金额 ¥18.00\n聊天\n首页"
+            )
+        )
+        assertEquals(TransactionType.REFUND, receiptWithChatButton.type)
+        assertEquals(1_800L, receiptWithChatButton.originalAmountMinor)
 
         // Single receipt where parent & child nodes both expose "退款成功" (only 1 amount) MUST still match
         val dupNodeSingleReceipt = assertMatched(

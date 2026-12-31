@@ -39,11 +39,24 @@ class LedgerAccessibilityService : AccessibilityService() {
     private var lastDiagTextKey: String? = null
     private var lastDiagTextElapsedMs: Long = 0L
 
+    @Volatile
+    private var enabledOptionalPackages: Set<String> = emptySet()
+
     override fun onCreate() {
         super.onCreate()
+        (application as? HajimiLedgerApp)?.let { app ->
+            serviceScope.launch {
+                app.container.preferencesStore.preferencesFlow.collect { prefs ->
+                    enabledOptionalPackages = prefs.enabledOptionalAccessibilityPackages
+                }
+            }
+        }
         serviceScope.launch {
             for (rawEvent in eventQueue) {
                 val app = application as? HajimiLedgerApp ?: continue
+                if (!isPackageEnabledForAccessibility(rawEvent.packageName, enabledOptionalPackages)) {
+                    continue
+                }
                 runCatching {
                     app.container.captureOrchestrator.process(rawEvent)
                 }.onFailure { err ->
@@ -73,7 +86,7 @@ class LedgerAccessibilityService : AccessibilityService() {
         if (event == null) return
         val app = application as? HajimiLedgerApp
         val pkg = event.packageName?.toString()?.trim().orEmpty()
-        if (pkg.isEmpty() || !SupportedPackages.isAllowed(CaptureChannel.ACCESSIBILITY, pkg)) {
+        if (pkg.isEmpty() || !isPackageEnabledForAccessibility(pkg, enabledOptionalPackages)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 sessionTracker.reset()
                 lastContentScanPkg = null
@@ -267,5 +280,20 @@ class LedgerAccessibilityService : AccessibilityService() {
         @Volatile
         var isConnected: Boolean = false
             private set
+
+        /**
+         * Core wallet apps (WeChat, Alipay, UnionPay) are always active when Accessibility is
+         * enabled. Shopping/food-delivery apps are strictly opt-in via [enabledOptional] so
+         * noisy chat/feed screens never trigger surprise captures unless the user opts in.
+         * Bank and SMS apps are always excluded.
+         */
+        fun isPackageEnabledForAccessibility(
+            packageName: String,
+            enabledOptional: Set<String>
+        ): Boolean = when (packageName) {
+            in SupportedPackages.DEFAULT_ACCESSIBILITY_PACKAGES -> true
+            in SupportedPackages.OPTIONAL_ECOMMERCE_ACCESSIBILITY_PACKAGES -> packageName in enabledOptional
+            else -> false
+        }
     }
 }
