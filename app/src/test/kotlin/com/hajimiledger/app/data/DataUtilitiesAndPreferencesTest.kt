@@ -32,6 +32,18 @@ class DataUtilitiesAndPreferencesTest {
             LogSanitizer.sanitize("尾号8848卡6225880123456789手机13987654321支付28.50元")
         )
         assertEquals("瑞幸咖啡 ¥28.50", LogSanitizer.sanitize("瑞幸咖啡 ¥28.50"))
+        assertEquals(
+            "收货地址为[已脱敏]。 | 收款方全称 | [已脱敏] | 更多",
+            LogSanitizer.sanitize("收货地址为江苏省南京市雨花台区某小区3栋1101。 | 收款方全称 | *鑫(个人) | 更多")
+        )
+        assertEquals(
+            "收款方全称\n[已脱敏]\n订单号",
+            LogSanitizer.sanitize("收款方全称\n*鑫(个人)\n订单号")
+        )
+        assertEquals(
+            "地址:[已脱敏]",
+            LogSanitizer.sanitize("地址:上海市浦东新区XX路100号")
+        )
     }
 
     @Test

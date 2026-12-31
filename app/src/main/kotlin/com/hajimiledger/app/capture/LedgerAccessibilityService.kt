@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.hajimiledger.app.HajimiLedgerApp
 import com.hajimiledger.core.model.CaptureChannel
+import com.hajimiledger.core.model.TransactionType
 import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.SupportedPackages
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -30,6 +32,7 @@ class LedgerAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionTracker = AccessibilitySessionTracker()
+    private val weChatPromptTracker = WeChatActionPromptTracker()
     private val eventQueue = Channel<RawCaptureEvent>(
         capacity = EVENT_QUEUE_CAPACITY,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -89,6 +92,7 @@ class LedgerAccessibilityService : AccessibilityService() {
         if (pkg.isEmpty() || !isPackageEnabledForAccessibility(pkg, enabledOptionalPackages)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 sessionTracker.reset()
+                weChatPromptTracker.reset()
                 lastContentScanPkg = null
                 lastContentScanElapsedMs = 0L
             }
@@ -119,6 +123,26 @@ class LedgerAccessibilityService : AccessibilityService() {
             lastContentScanElapsedMs = 0L
             if (!className.isNullOrBlank()) {
                 app?.container?.diagnosticLogger?.log("ACC_WIN", "pkg=$pkg cls=$className win=$windowId")
+            }
+            if (app != null && pkg == SupportedPackages.WECHAT) {
+                val actionKind = weChatPromptTracker.onWindowStateChanged(pkg, className, nowMs)
+                if (actionKind != null) {
+                    val completedAtMs = nowMs
+                    serviceScope.launch {
+                        delay(WECHAT_MANUAL_PROMPT_DELAY_MS)
+                        val alreadyBooked = runCatching {
+                            app.container.repository.hasRecentAutoTransactionSince(completedAtMs - 5_000L)
+                        }.getOrDefault(false)
+                        if (!alreadyBooked) {
+                            app.container.diagnosticLogger.log("WX_PROMPT", "kind=${actionKind.name}")
+                            app.container.bookingNotificationManager.notifyManualEntryReminder(
+                                title = "检测到刚发出${actionKind.label} · 点此记一笔",
+                                detail = "微信 8.0.81+ 不向第三方提供红包/转账金额，点开快速填个数字即可。",
+                                initialType = TransactionType.EXPENSE
+                            )
+                        }
+                    }
+                }
             }
         } else {
             lastContentScanPkg = pkg
@@ -256,6 +280,7 @@ class LedgerAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         (application as? HajimiLedgerApp)?.container?.diagnosticLogger?.log("ACC_SVC", "onInterrupt")
         sessionTracker.reset()
+        weChatPromptTracker.reset()
         lastContentScanPkg = null
         lastContentScanElapsedMs = 0L
     }
@@ -264,6 +289,7 @@ class LedgerAccessibilityService : AccessibilityService() {
         isConnected = false
         (application as? HajimiLedgerApp)?.container?.diagnosticLogger?.log("ACC_SVC", "onDestroy")
         sessionTracker.reset()
+        weChatPromptTracker.reset()
         lastContentScanPkg = null
         lastContentScanElapsedMs = 0L
         eventQueue.close()
@@ -275,6 +301,7 @@ class LedgerAccessibilityService : AccessibilityService() {
         private const val TAG = "LedgerAccessibility"
         private const val EVENT_QUEUE_CAPACITY: Int = 32
         private const val DIAG_DEDUP_MS: Long = 2_000L
+        private const val WECHAT_MANUAL_PROMPT_DELAY_MS: Long = 5_000L
         const val CONTENT_SCAN_THROTTLE_MS: Long = 400L
 
         @Volatile

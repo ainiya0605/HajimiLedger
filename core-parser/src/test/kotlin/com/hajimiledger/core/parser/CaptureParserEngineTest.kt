@@ -1109,6 +1109,42 @@ class CaptureParserEngineTest {
         assertEquals(TransactionType.REFUND, receiptWithChatButton.type)
         assertEquals(1_800L, receiptWithChatButton.originalAmountMinor)
 
+        // Exact Alipay tap-to-pay frame 1 & frame 2 ("回首页" MUST be skipped so merchant is "超市")
+        val tapFrame1 = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "android.widget.RelativeLayout",
+                "支付成功\n回首页\n超市\n￥3.00\n完成"
+            )
+        )
+        assertEquals(TransactionType.EXPENSE, tapFrame1.type)
+        assertEquals(300L, tapFrame1.originalAmountMinor)
+        assertEquals("超市", tapFrame1.merchantNormalized)
+
+        val tapFrame2 = assertMatched(
+            acc(
+                SupportedPackages.ALIPAY,
+                "android.widget.ScrollView",
+                "支付成功\n回首页\n￥3.00\n超市\n￥3.00\n付款方式\n工商银行储蓄卡(8601)\n完成"
+            )
+        )
+        assertEquals("超市", tapFrame2.merchantNormalized)
+        assertEquals("工商银行储蓄卡(8601)", tapFrame2.accountHint)
+
+        // Own-wallet payment methods: 多多支付 / 抖音月付 / 美团月付
+        val pddWallet = assertMatched(
+            notif(SupportedPackages.PDD, "交易通知", "退款成功：退款金额¥3.60，已原路退回多多支付")
+        )
+        assertEquals("多多支付", pddWallet.accountHint)
+        val douyinCredit = assertMatched(
+            notif(SupportedPackages.DOUYIN_PACKAGES.first(), "抖音支付", "付款成功，实付¥29.90，付款方式：抖音月付")
+        )
+        assertEquals("抖音月付", douyinCredit.accountHint)
+        val meituanCredit = assertMatched(
+            notif(SupportedPackages.MEITUAN_PACKAGES.first(), "美团", "支付成功，实付¥18.80，美团月付")
+        )
+        assertEquals("美团月付", meituanCredit.accountHint)
+
         // Single receipt where parent & child nodes both expose "退款成功" (only 1 amount) MUST still match
         val dupNodeSingleReceipt = assertMatched(
             acc(

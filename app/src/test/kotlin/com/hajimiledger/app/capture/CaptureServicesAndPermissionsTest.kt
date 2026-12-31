@@ -348,6 +348,37 @@ class CaptureServicesAndPermissionsTest {
     }
 
     @Test
+    fun `WeChatActionPromptTracker detects completed red-packet and transfer flows and ignores cancels`() {
+        val tracker = WeChatActionPromptTracker(flowTtlMs = 120_000L, promptCooldownMs = 20_000L)
+        val wx = SupportedPackages.WECHAT
+
+        // Cancelled red-packet (no UIPageFragmentActivity pay sheet) MUST NOT prompt
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewPrepareUI", 1_000L))
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.ui.chatting.variants.ChattingMainUI", 3_000L))
+
+        // Completed red-packet flow emits RED_PACKET
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewPrepareUI", 10_000L))
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.framework.app.UIPageFragmentActivity", 12_000L))
+        assertEquals(
+            WeChatActionPromptTracker.ActionKind.RED_PACKET,
+            tracker.onWindowStateChanged(wx, "com.tencent.mm.ui.chatting.variants.ChattingMainUI", 15_000L)
+        )
+
+        // Immediate repeat inside cooldown window MUST be suppressed
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.plugin.remittance.ui.RemittanceUI", 16_000L))
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.framework.app.UIPageFragmentActivity", 18_000L))
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.ui.LauncherUI", 20_000L))
+
+        // Transfer flow after cooldown emits TRANSFER
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.plugin.remittance.ui.RemittanceUI", 40_000L))
+        assertNull(tracker.onWindowStateChanged(wx, "com.tencent.mm.framework.app.UIPageFragmentActivity", 42_000L))
+        assertEquals(
+            WeChatActionPromptTracker.ActionKind.TRANSFER,
+            tracker.onWindowStateChanged(wx, "com.tencent.mm.ui.LauncherUI", 45_000L)
+        )
+    }
+
+    @Test
     fun `NotificationListener extraction ignores self package, group summaries, and prefers EXTRA_BIG_TEXT`() {
         val selfPkg = "com.hajimiledger"
         val selfNotif = buildSbn(selfPkg, "已自动记账", "瑞幸咖啡 -¥28.50", null, 0, 1000L)

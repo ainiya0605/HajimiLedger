@@ -959,13 +959,6 @@ internal fun TransactionRowCard(
         TransactionType.TRANSFER -> "$accountName → ${targetAccountName ?: "转入账户"}"
         else -> tx.merchantNormalized.ifBlank { tx.merchantRaw.ifBlank { categoryName ?: tx.type } }
     }
-    val sourceLabel = when (tx.sourceType) {
-        SourceType.MANUAL.name -> "手动"
-        SourceType.MERGED.name -> "双通道补全"
-        SourceType.NOTIFICATION.name -> "通知自动"
-        SourceType.ACCESSIBILITY.name -> "无障碍自动"
-        else -> tx.sourceType
-    }
     val badgeChar = when (txType) {
         TransactionType.TRANSFER -> "转"
         TransactionType.REFUND -> "退"
@@ -1014,8 +1007,6 @@ internal fun TransactionRowCard(
                         append(" · ")
                     }
                     append(accountName)
-                    append(" · ")
-                    append(sourceLabel)
                     if (tx.reviewState == ReviewState.NEEDS_REVIEW.name) {
                         append(" · 待核对")
                     }

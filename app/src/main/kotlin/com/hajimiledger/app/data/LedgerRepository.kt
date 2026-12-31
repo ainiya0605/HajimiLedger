@@ -29,6 +29,7 @@ import com.hajimiledger.core.model.SourceChannel
 import com.hajimiledger.core.model.SourceType
 import com.hajimiledger.core.model.CategoryKind
 import com.hajimiledger.core.model.TransactionType
+import com.hajimiledger.core.parser.MerchantNormalizer
 import com.hajimiledger.core.parser.ParsedTransactionCandidate
 import com.hajimiledger.core.parser.RawCaptureEvent
 import com.hajimiledger.core.parser.classify.AccountDescriptor
@@ -822,6 +823,98 @@ class LedgerRepository(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * Checks whether any non-deleted automatic (notification or accessibility) transaction
+     * occurred at or after [sinceEpochMs]. Used to suppress delayed manual-entry prompts when
+     * a bank push notification already booked the transaction automatically.
+     */
+    suspend fun hasRecentAutoTransactionSince(sinceEpochMs: Long): Boolean {
+        val recent = transactionDao.findRecentActiveCandidates(sinceEpochMs, Long.MAX_VALUE)
+        return recent.any {
+            it.sourceType == SourceType.NOTIFICATION.name ||
+                it.sourceType == SourceType.ACCESSIBILITY.name ||
+                it.sourceType == SourceType.MERGED.name
+        }
+    }
+
+    /**
+     * Atomically enriches a just-booked Accessibility burst transaction when a follow-up frame
+     * (e.g. Alipay tap-to-pay frame #2 rendering "付款方式：工商银行储蓄卡(8601)" 1.5s later)
+     * supplies higher-confidence account info or a more specific merchant name.
+     * NEVER inserts a duplicate transaction and NEVER overwrites user-edited or deleted records.
+     */
+    suspend fun enrichAccessibilityBurstTransaction(
+        targetTransactionId: Long,
+        candidate: ParsedTransactionCandidate,
+        rawEvent: RawCaptureEvent,
+        accountMatch: AccountMatchResult,
+        categoryId: Long?
+    ): AutoCommitResult = writeMutex.withLock {
+        val now = clockEpochMs()
+        database.withTransaction {
+            val target = transactionDao.findById(targetTransactionId)
+                ?: return@withTransaction AutoCommitResult.IgnoredDuplicate(targetTransactionId)
+            if (target.isDeleted || target.isUserEdited) {
+                return@withTransaction AutoCommitResult.IgnoredDuplicate(targetTransactionId)
+            }
+            val existingConfidence = AccountMatchConfidence.entries
+                .firstOrNull { it.name == target.accountMatchConfidence }
+                ?: AccountMatchConfidence.FALLBACK_DEFAULT
+            val discoveredCard = if (accountMatch.confidence.rank < AccountMatchConfidence.PAYMENT_METHOD_KEYWORD.rank) {
+                BankCardAutoDiscovery.extractCardSpec(
+                    accountHint = candidate.accountHint,
+                    rawTitle = rawEvent.title,
+                    rawContent = rawEvent.text,
+                    sourceChannel = candidate.sourceChannel
+                )
+            } else {
+                null
+            }
+            val incomingAccountBetter = (accountMatch.accountId != target.accountId &&
+                accountMatch.confidence.rank > existingConfidence.rank) ||
+                (discoveredCard != null && AccountMatchConfidence.CARD_TAIL.rank > existingConfidence.rank)
+            val incomingMerchantBetter = MerchantNormalizer.isGeneric(target.merchantNormalized) &&
+                !MerchantNormalizer.isGeneric(candidate.merchantNormalized)
+            if (!incomingAccountBetter && !incomingMerchantBetter) {
+                return@withTransaction AutoCommitResult.IgnoredDuplicate(targetTransactionId)
+            }
+            val sourceType = when (candidate.captureChannel) {
+                CaptureChannel.NOTIFICATION -> SourceType.NOTIFICATION
+                CaptureChannel.ACCESSIBILITY -> SourceType.ACCESSIBILITY
+            }
+            val request = AutoCaptureCommitRequest(
+                type = candidate.type,
+                originalAmountMinor = candidate.originalAmountMinor,
+                originalCurrency = candidate.originalCurrency,
+                accountId = accountMatch.accountId,
+                categoryId = categoryId,
+                bankConfirmedBaseMinor = candidate.bankConfirmedBaseMinor,
+                merchantRaw = candidate.merchantRaw,
+                merchantNormalized = candidate.merchantNormalized,
+                occurredAtEpochMs = candidate.occurredAtEpochMs,
+                sourceType = sourceType,
+                sourceChannel = candidate.sourceChannel,
+                captureChannel = candidate.captureChannel,
+                packageName = rawEvent.packageName,
+                externalTradeNamespace = candidate.externalTradeNamespace,
+                externalTradeNo = candidate.externalTradeNo,
+                sourceInstanceKey = candidate.sourceInstanceKey,
+                matchedRuleId = candidate.matchedRuleId,
+                rawTitle = rawEvent.title,
+                rawContent = rawEvent.text,
+                upgradeMerchantIfBetter = incomingMerchantBetter,
+                upgradeAccountIfBetter = incomingAccountBetter,
+                accountMatchConfidence = accountMatch.confidence,
+                discoveredBankCard = discoveredCard
+            )
+            enrichTargetInTransactionLocked(
+                target = target,
+                request = request,
+                nowEpochMs = now
+            )
         }
     }
 
@@ -1998,7 +2091,11 @@ class LedgerRepository(
 
         val newExtNs = target.externalTradeNamespace ?: request.externalTradeNamespace
         val newExtNo = target.externalTradeNo ?: request.externalTradeNo
+        val merchantUpgraded = newMerchantNorm != target.merchantNormalized
         val effectiveCategoryId = if (request.markUserEdited && request.categoryId != null) {
+            validateCategoryForType(targetType, request.categoryId)
+            request.categoryId
+        } else if (!target.isUserEdited && merchantUpgraded && request.categoryId != null) {
             validateCategoryForType(targetType, request.categoryId)
             request.categoryId
         } else {

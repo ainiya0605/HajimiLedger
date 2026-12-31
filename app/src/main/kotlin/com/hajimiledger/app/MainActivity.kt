@@ -517,6 +517,14 @@ class MainActivity : ComponentActivity() {
             selectedTab = 3
             settingsSubPage = SettingsSubPage.LOGS_TESTBENCH
             intent.removeExtra(BookingNotificationManager.EXTRA_OPEN_TAB)
+            return
+        }
+        val manualTypeRaw = intent.getStringExtra(BookingNotificationManager.EXTRA_OPEN_MANUAL_ENTRY)
+        if (!manualTypeRaw.isNullOrBlank()) {
+            selectedTab = 0
+            manualEntryInitialType = TransactionType.entries.firstOrNull { it.name == manualTypeRaw }
+                ?: TransactionType.EXPENSE
+            intent.removeExtra(BookingNotificationManager.EXTRA_OPEN_MANUAL_ENTRY)
         }
     }
 }

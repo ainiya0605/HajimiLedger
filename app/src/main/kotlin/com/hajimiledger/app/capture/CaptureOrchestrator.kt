@@ -17,6 +17,7 @@ import com.hajimiledger.core.parser.CaptureParserEngine
 import com.hajimiledger.core.parser.MerchantNormalizer
 import com.hajimiledger.core.parser.ParseOutcome
 import com.hajimiledger.core.parser.RawCaptureEvent
+import com.hajimiledger.core.parser.classify.AccountMatchConfidence
 import com.hajimiledger.core.parser.classify.AccountMatcher
 import com.hajimiledger.core.parser.classify.CategoryClassifier
 import com.hajimiledger.core.parser.dedup.EventDebouncer
@@ -85,7 +86,9 @@ class CaptureOrchestrator(
     private data class AccessibilityBurstEntry(
         val recordedAtMs: Long,
         val merchantNormalized: String,
-        val externalTradeNo: String?
+        val externalTradeNo: String?,
+        val transactionId: Long? = null,
+        val accountConfidence: AccountMatchConfidence = AccountMatchConfidence.FALLBACK_DEFAULT
     )
 
     suspend fun process(event: RawCaptureEvent): CaptureProcessResult = processMutex.withLock {
@@ -155,14 +158,71 @@ class CaptureOrchestrator(
             null
         }
         val burstNowMs = burstClockMs(event)
-        if (accBurstKey != null &&
-            shouldSuppressAccessibilityBurst(
+        val matchedBurst = if (accBurstKey != null) {
+            findMatchingAccessibilityBurst(
                 key = accBurstKey,
                 nowMs = burstNowMs,
                 incomingMerchant = candidate.merchantNormalized,
                 incomingTradeNo = candidate.externalTradeNo
             )
-        ) {
+        } else {
+            null
+        }
+        if (accBurstKey != null && matchedBurst != null) {
+            val committedTxId = matchedBurst.transactionId
+            if (committedTxId != null) {
+                // Follow-up Accessibility frame (e.g. Alipay tap-to-pay frame #2 revealing bank card
+                // tail 1.5s later): enrich the already-booked record in place instead of discarding it.
+                val activeAccounts = repository.getActiveAccountDescriptors()
+                val enrichAccount = AccountMatcher.match(
+                    accountHint = candidate.accountHint,
+                    sourceChannel = candidate.sourceChannel,
+                    activeAccounts = activeAccounts
+                )
+                if (enrichAccount != null) {
+                    val categories = repository.getAllCategoryDescriptors()
+                    val learnedRules = repository.getLearnedCategoryRuleMap()
+                    val enrichCategoryId = CategoryClassifier.classify(
+                        merchantNormalized = candidate.merchantNormalized,
+                        merchantRaw = candidate.merchantRaw,
+                        transactionType = candidate.type,
+                        userLearnedRules = learnedRules,
+                        availableCategories = categories
+                    )
+                    val enrichResult = repository.enrichAccessibilityBurstTransaction(
+                        targetTransactionId = committedTxId,
+                        candidate = candidate,
+                        rawEvent = event,
+                        accountMatch = enrichAccount,
+                        categoryId = enrichCategoryId
+                    )
+                    if (enrichResult is AutoCommitResult.Merged) {
+                        val updatedMerchant = if (MerchantNormalizer.isGeneric(matchedBurst.merchantNormalized) &&
+                            !MerchantNormalizer.isGeneric(candidate.merchantNormalized)
+                        ) {
+                            candidate.merchantNormalized
+                        } else {
+                            matchedBurst.merchantNormalized
+                        }
+                        val updatedConf = if (enrichAccount.confidence.rank > matchedBurst.accountConfidence.rank) {
+                            enrichAccount.confidence
+                        } else {
+                            matchedBurst.accountConfidence
+                        }
+                        recordAccessibilityCommit(
+                            key = accBurstKey,
+                            nowMs = matchedBurst.recordedAtMs,
+                            merchantNormalized = updatedMerchant,
+                            externalTradeNo = matchedBurst.externalTradeNo ?: candidate.externalTradeNo,
+                            transactionId = committedTxId,
+                            accountConfidence = updatedConf
+                        )
+                        dispatchNotificationForCommit(enrichResult, updatedMerchant, fellBackFromOverlay = false)
+                        diagnosticLog("ORCH", "ENRICHED_BURST txId=$committedTxId pkg=${event.packageName} amt=${candidate.originalCurrency.formatMinor(candidate.originalAmountMinor)}")
+                        return@withLock CaptureProcessResult.Committed(enrichResult)
+                    }
+                }
+            }
             diagnosticLog("ORCH", "DEBOUNCED_BURST pkg=${event.packageName} type=${candidate.type} amt=${candidate.originalCurrency.formatMinor(candidate.originalAmountMinor)}")
             return@withLock CaptureProcessResult.Debounced
         }
@@ -234,11 +294,18 @@ class CaptureOrchestrator(
                                     if (accBurstKey != null &&
                                         (commit is AutoCommitResult.Booked || commit is AutoCommitResult.Merged)
                                     ) {
+                                        val txId = when (commit) {
+                                            is AutoCommitResult.Booked -> commit.transactionId
+                                            is AutoCommitResult.Merged -> commit.transactionId
+                                            else -> null
+                                        }
                                         recordAccessibilityCommit(
                                             key = accBurstKey,
                                             nowMs = burstClockMs(draft.rawEvent),
                                             merchantNormalized = draft.candidate.merchantNormalized,
-                                            externalTradeNo = draft.candidate.externalTradeNo
+                                            externalTradeNo = draft.candidate.externalTradeNo,
+                                            transactionId = txId,
+                                            accountConfidence = draft.accountMatch.confidence
                                         )
                                     }
                                     dispatchNotificationForCommit(commit, draft.candidate.merchantNormalized, fellBackFromOverlay = false)
@@ -282,11 +349,18 @@ class CaptureOrchestrator(
         if (accBurstKey != null &&
             (commitResult is AutoCommitResult.Booked || commitResult is AutoCommitResult.Merged)
         ) {
+            val txId = when (commitResult) {
+                is AutoCommitResult.Booked -> commitResult.transactionId
+                is AutoCommitResult.Merged -> commitResult.transactionId
+                else -> null
+            }
             recordAccessibilityCommit(
                 key = accBurstKey,
                 nowMs = burstNowMs,
                 merchantNormalized = candidate.merchantNormalized,
-                externalTradeNo = candidate.externalTradeNo
+                externalTradeNo = candidate.externalTradeNo,
+                transactionId = txId,
+                accountConfidence = accountMatch.confidence
             )
         }
         dispatchNotificationForCommit(commitResult, candidate.merchantNormalized, fellBackFromOverlay = fellBack)
@@ -294,12 +368,12 @@ class CaptureOrchestrator(
         CaptureProcessResult.Committed(commitResult, fellBackFromOverlay = fellBack)
     }
 
-    private fun shouldSuppressAccessibilityBurst(
+    private fun findMatchingAccessibilityBurst(
         key: AccessibilityBurstKey,
         nowMs: Long,
         incomingMerchant: String,
         incomingTradeNo: String?
-    ): Boolean {
+    ): AccessibilityBurstEntry? {
         synchronized(burstStateLock) {
             pruneMapLocked(recentAccessibilityCommits, nowMs, accessibilityBurstWindowMs)
             pruneInFlightLocked(nowMs, IN_FLIGHT_POPUP_TTL_MS)
@@ -308,14 +382,14 @@ class CaptureOrchestrator(
                 entryKey == key && isSameBurstPurchase(entry, incomingMerchant, incomingTradeNo)
             }
             if (hasMatchingInFlight) {
-                return true
+                return AccessibilityBurstEntry(nowMs, incomingMerchant, incomingTradeNo, transactionId = null)
             }
-            val committed = recentAccessibilityCommits[key] ?: return false
+            val committed = recentAccessibilityCommits[key] ?: return null
             val elapsed = nowMs - committed.recordedAtMs
             if (elapsed < 0L || elapsed >= accessibilityBurstWindowMs) {
-                return false
+                return null
             }
-            return isSameBurstPurchase(committed, incomingMerchant, incomingTradeNo)
+            return if (isSameBurstPurchase(committed, incomingMerchant, incomingTradeNo)) committed else null
         }
     }
 
@@ -380,11 +454,19 @@ class CaptureOrchestrator(
         key: AccessibilityBurstKey,
         nowMs: Long,
         merchantNormalized: String,
-        externalTradeNo: String?
+        externalTradeNo: String?,
+        transactionId: Long? = null,
+        accountConfidence: AccountMatchConfidence = AccountMatchConfidence.FALLBACK_DEFAULT
     ) {
         synchronized(burstStateLock) {
             pruneMapLocked(recentAccessibilityCommits, nowMs, accessibilityBurstWindowMs)
-            recentAccessibilityCommits[key] = AccessibilityBurstEntry(nowMs, merchantNormalized, externalTradeNo)
+            recentAccessibilityCommits[key] = AccessibilityBurstEntry(
+                recordedAtMs = nowMs,
+                merchantNormalized = merchantNormalized,
+                externalTradeNo = externalTradeNo,
+                transactionId = transactionId,
+                accountConfidence = accountConfidence
+            )
             trimMapLocked(recentAccessibilityCommits)
         }
     }

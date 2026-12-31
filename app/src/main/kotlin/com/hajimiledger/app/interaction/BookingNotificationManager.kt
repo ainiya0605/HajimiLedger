@@ -73,6 +73,38 @@ class BookingNotificationManager(
         safeNotify(PENDING_INPUT_NOTIF_ID, notification)
     }
 
+    fun notifyManualEntryReminder(
+        title: String,
+        detail: String,
+        initialType: TransactionType = TransactionType.EXPENSE
+    ) {
+        if (!canPostNotifications()) return
+        ensureNotificationChannel()
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_MANUAL_ENTRY, initialType.name)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            MANUAL_REMINDER_NOTIF_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_AUTO_BOOKING)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setContentIntent(openPending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        safeNotify(MANUAL_REMINDER_NOTIF_ID, notification)
+    }
+
     fun cancelNotification(notificationId: Int) {
         NotificationManagerCompat.from(context).cancel(notificationId)
     }
@@ -164,11 +196,13 @@ class BookingNotificationManager(
         const val EXTRA_NOTIFICATION_ID: String = "extra_notification_id"
         const val EXTRA_EDIT_TRANSACTION_ID: String = "extra_edit_transaction_id"
         const val EXTRA_OPEN_TAB: String = "extra_open_tab"
+        const val EXTRA_OPEN_MANUAL_ENTRY: String = "extra_open_manual_entry"
         const val TAB_LOGS: String = "logs"
 
         private const val BOOKING_NOTIF_BASE_ID: Int = 10_000
         private const val BOOKING_NOTIF_MODULO: Long = 500_000L
         const val PENDING_INPUT_NOTIF_ID: Int = 2_000_001
+        const val MANUAL_REMINDER_NOTIF_ID: Int = 2_000_002
 
         fun notificationIdFor(transactionId: Long): Int {
             val positive = Math.floorMod(transactionId, BOOKING_NOTIF_MODULO).toInt()

@@ -754,6 +754,67 @@ class CapturePipelineIntegrationTest {
         assertTrue("After ignore, popup must be allowed again", afterIgnore is CaptureProcessResult.ShownInFloatingPopup)
     }
 
+    @Test
+    fun `Accessibility burst frame 2 enriches booked tap-to-pay transaction with bank card instead of discarding`() = runBlocking {
+        val db = HajimiLedgerDatabase.createInMemory(ApplicationProvider.getApplicationContext())
+        val repo = LedgerRepository(db, clockEpochMs = { 1_767_100_000_000L })
+        repo.ensureSeeded()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { java.io.File(tempFolder.root, "burst_enrich_prefs.preferences_pb") }
+        )
+        val prefsStore = AppPreferencesStore(dataStore)
+        val notifier = RecordingNotifier()
+        val orchestrator = CaptureOrchestrator(
+            repository = repo,
+            preferencesStore = prefsStore,
+            parserEngine = CaptureParserEngine(),
+            debouncer = EventDebouncer(),
+            notifier = notifier,
+            floatingPresenter = RecordingFloatingPresenter(),
+            canDrawOverlays = { false },
+            launchAsync = { block -> runBlocking { block() } }
+        )
+        try {
+            val baseTime = 1_767_160_000_000L
+            val frame1 = orchestrator.process(
+                RawCaptureEvent(
+                    channel = CaptureChannel.ACCESSIBILITY,
+                    packageName = SupportedPackages.ALIPAY,
+                    title = "android.widget.RelativeLayout",
+                    text = "支付成功\n回首页\n超市\n￥3.00\n完成",
+                    occurredAtEpochMs = baseTime,
+                    sourceInstanceKey = "acc:tap#1"
+                )
+            ) as CaptureProcessResult.Committed
+            val txId = (frame1.commitResult as AutoCommitResult.Booked).transactionId
+            val before = repo.getTransactionDisplayInfo(txId)!!
+            assertEquals("超市", before.merchantDisplay)
+            assertEquals("日用", before.categoryName)
+
+            val frame2 = orchestrator.process(
+                RawCaptureEvent(
+                    channel = CaptureChannel.ACCESSIBILITY,
+                    packageName = SupportedPackages.ALIPAY,
+                    title = "android.widget.ScrollView",
+                    text = "支付成功\n回首页\n￥3.00\n超市\n￥3.00\n付款方式\n工商银行储蓄卡(8601)\n完成",
+                    occurredAtEpochMs = baseTime + 1_500L,
+                    sourceInstanceKey = "acc:tap#2"
+                )
+            ) as CaptureProcessResult.Committed
+            assertTrue("Frame 2 must enrich in place via Merged, got ${frame2.commitResult}", frame2.commitResult is AutoCommitResult.Merged)
+            assertEquals(txId, (frame2.commitResult as AutoCommitResult.Merged).transactionId)
+            val after = repo.getTransactionDisplayInfo(txId)!!
+            assertTrue("Account should upgrade to ICBC(8601), got ${after.accountName}", after.accountName.contains("8601"))
+            assertEquals("超市", after.merchantDisplay)
+            assertEquals(1, db.transactionDao().findAllActive().size)
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+    }
+
     private class RecordingNotifier : BookingNotifier {
         val bookedEvents = mutableListOf<Pair<TransactionDisplayInfo, Boolean>>()
         val overlayFallbackEvents = mutableListOf<Pair<TransactionDisplayInfo, Boolean>>()
