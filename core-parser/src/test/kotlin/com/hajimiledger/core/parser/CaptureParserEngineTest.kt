@@ -1244,5 +1244,31 @@ class CaptureParserEngineTest {
         assertEquals(3_340L, transferOut.originalAmountMinor)
         assertEquals("小小张(**婷)", transferOut.merchantNormalized)
         assertEquals("工商银行储蓄卡(8601)", transferOut.accountHint)
+
+        // 6. Alipay personal chat screen with historical transfer bubble MUST be ignored
+        val chatByClass = engine.parse(
+            RawCaptureEvent(
+                channel = CaptureChannel.ACCESSIBILITY,
+                packageName = SupportedPackages.ALIPAY,
+                title = "com.alipay.mobile.chatapp.ui.PersonalChatMsgActivity_",
+                text = "返回\n小军\n02:15\n¥106.72\n转账给**军\n转账成功，马上通知TA",
+                occurredAtEpochMs = 1_767_293_836_000L,
+                windowHint = "com.alipay.mobile.chatapp.ui.PersonalChatMsgActivity_"
+            )
+        )
+        assertTrue(chatByClass is ParseOutcome.Unmatched)
+
+        // Even when FrameLayout is reported as title/windowHint, chat markers MUST block it
+        val chatByMarkers = engine.parse(
+            RawCaptureEvent(
+                channel = CaptureChannel.ACCESSIBILITY,
+                packageName = SupportedPackages.ALIPAY,
+                title = "android.widget.FrameLayout",
+                text = "返回\n小军\n资金往来记录\n聊天设置\n加为好友，转账、聊天更方便\n02:15\n¥106.72\n转账给**军\n转账",
+                occurredAtEpochMs = 1_767_293_836_000L,
+                windowHint = "android.widget.FrameLayout"
+            )
+        )
+        assertTrue(chatByMarkers is ParseOutcome.Unmatched)
     }
 }

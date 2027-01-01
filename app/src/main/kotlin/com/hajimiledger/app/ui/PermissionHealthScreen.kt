@@ -368,7 +368,7 @@ private fun OptionalEcommerceAccessibilityCard(
                 style = MaterialTheme.typography.titleSmall
             )
             Text(
-                text = "这些平台通知栏监听已默认开启（支持静默通知）。因聊天/广告页容易干扰无障碍扫屏，建议仅在关闭某平台通知后按需开启；切换后立即生效，无需重开系统无障碍。",
+                text = "微信、支付宝、云闪付已默认开启无障碍监听。若你常用拼多多「多多支付 / 先用后付」、美团月付、抖音月付等 App 自带支付（不走微信支付宝），请在这里手动勾选对应软件；这些开关默认关闭是为防聊天/促销页误记，切换立即生效。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -52,6 +52,19 @@ class AlipayAccessibilityRule : CaptureRule {
         event.channel == CaptureChannel.ACCESSIBILITY && event.packageName == SupportedPackages.ALIPAY
 
     override fun parse(event: RawCaptureEvent): ParsedTransactionCandidate? {
+        // Block Alipay personal chat screens (e.g. PersonalChatMsgActivity_ showing historical
+        // transfer bubbles like "转账成功，马上通知TA"). Note that TYPE_WINDOW_CONTENT_CHANGED
+        // may report title/windowHint as FrameLayout, so check in-page chat markers too.
+        val windowMeta = "${event.title} ${event.windowHint.orEmpty()}"
+        val text = event.text
+        val isPersonalChatScreen = windowMeta.contains("PersonalChatMsgActivity") ||
+            text.contains("马上通知TA") ||
+            text.contains("加为好友，转账、聊天更方便") ||
+            (text.contains("资金往来记录") && text.contains("聊天设置"))
+        if (isPersonalChatScreen) {
+            return null
+        }
+
         // Handle Alipay bill-detail incoming transfers (e.g. "江海\n+32.40\n交易成功\n创建时间\n...")
         // where the amount is signed "+" without a ¥/元 suffix.
         parseAlipayBillDetailIncome(event)?.let { return it }

@@ -21,6 +21,45 @@ class AccessibilitySessionTracker {
     private var currentCompletionFingerprint: String? = null
     private var lastCompletionEpochMs: Long = 0L
     private var currentSessionKey: String? = null
+    private val alipayWindowReceipts = LinkedHashMap<String, Long>()
+
+    /**
+     * Suppresses revisiting the exact same unclosed Alipay result window (e.g. switching back
+     * 41 minutes later to the same `MspContainerActivity win=1914` still on the back stack).
+     * Allows redraws/frame-2 enrichment within [SAME_CONTENT_REENTRY_GAP_MS] (15s), and allows
+     * brand-new transactions (which open a new `windowId`).
+     */
+    @Synchronized
+    fun shouldSuppressRevisitedAlipayWindow(
+        packageName: String,
+        windowId: Int,
+        completionText: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (packageName != "com.eg.android.AlipayGphone" || windowId < 0) return false
+        val fingerprint = normalizeFingerprint(completionText)
+        if (fingerprint.isEmpty()) return false
+        // Prune entries older than TTL
+        val it = alipayWindowReceipts.entries.iterator()
+        while (it.hasNext()) {
+            val age = nowEpochMs - it.next().value
+            if (age < 0L || age > ALIPAY_WINDOW_REVISIT_TTL_MS) {
+                it.remove()
+            }
+        }
+        val key = "$windowId|$fingerprint"
+        val firstSeenMs = alipayWindowReceipts[key]
+        if (firstSeenMs == null) {
+            alipayWindowReceipts[key] = nowEpochMs
+            while (alipayWindowReceipts.size > MAX_TRACKED_ALIPAY_WINDOWS) {
+                alipayWindowReceipts.remove(alipayWindowReceipts.entries.first().key)
+            }
+            return false
+        }
+        val elapsed = nowEpochMs - firstSeenMs
+        // Within 15s: allow frame #2 / ENRICHED_BURST updates. Beyond 15s: revisited stale window -> suppress!
+        return elapsed >= SAME_CONTENT_REENTRY_GAP_MS
+    }
 
     @Synchronized
     fun onWindowStateChanged(
@@ -178,5 +217,7 @@ class AccessibilitySessionTracker {
         const val UNSET_WINDOW_ID: Int = -1
         const val WINDOW_STATE_RELAUNCH_GUARD_MS: Long = 1_500L
         const val SAME_CONTENT_REENTRY_GAP_MS: Long = 15_000L
+        const val ALIPAY_WINDOW_REVISIT_TTL_MS: Long = 24L * 60L * 60L * 1000L
+        private const val MAX_TRACKED_ALIPAY_WINDOWS: Int = 64
     }
 }

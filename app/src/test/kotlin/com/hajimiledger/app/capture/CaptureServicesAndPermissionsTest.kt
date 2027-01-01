@@ -23,6 +23,7 @@ import com.hajimiledger.core.parser.SupportedPackages
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -142,6 +143,32 @@ class CaptureServicesAndPermissionsTest {
             nowEpochMs = baseTime + 20_500L
         )
         assertNotEquals("Clock rollback must start a fresh session key", ak2, akRollback)
+
+        // Alipay revisited unclosed result window (same win=1914 41 minutes later) MUST be suppressed,
+        // while frame #2 redraws within 15s and brand-new windows (win=2200) MUST still pass.
+        val aliReceipt = "转账成功￥106.72\n转账成功\n106.72\n收款方\n小军(**军)\n付款方式\n工商银行储蓄卡(8601)\n回首页"
+        assertFalse(
+            t2.shouldSuppressRevisitedAlipayWindow(SupportedPackages.ALIPAY, 1914, aliReceipt, baseTime)
+        )
+        assertFalse(
+            t2.shouldSuppressRevisitedAlipayWindow(SupportedPackages.ALIPAY, 1914, aliReceipt, baseTime + 2_000L)
+        )
+        assertTrue(
+            t2.shouldSuppressRevisitedAlipayWindow(
+                SupportedPackages.ALIPAY,
+                1914,
+                aliReceipt,
+                baseTime + 41L * 60L * 1000L
+            )
+        )
+        assertFalse(
+            t2.shouldSuppressRevisitedAlipayWindow(
+                SupportedPackages.ALIPAY,
+                2200,
+                aliReceipt,
+                baseTime + 41L * 60L * 1000L
+            )
+        )
     }
 
     @Test

@@ -167,6 +167,12 @@ class LedgerAccessibilityService : AccessibilityService() {
             return
         }
 
+        val resolvedWindowId = if (extracted.windowId >= 0) extracted.windowId else windowId
+        if (sessionTracker.shouldSuppressRevisitedAlipayWindow(pkg, resolvedWindowId, screenText, nowMs)) {
+            app?.container?.diagnosticLogger?.log("ACC_WIN_DEDUP", "pkg=$pkg win=$resolvedWindowId")
+            return
+        }
+
         if (app != null) {
             logSampledDiagnosticText(app, pkg, className.orEmpty(), screenText, elapsedMs, matched = true)
         }
@@ -174,7 +180,7 @@ class LedgerAccessibilityService : AccessibilityService() {
         val sessionKey = sessionTracker.resolveCompletionSessionKey(
             packageName = pkg,
             windowClassName = className,
-            windowId = windowId,
+            windowId = resolvedWindowId,
             completionText = screenText,
             nowEpochMs = nowMs
         )
@@ -198,7 +204,8 @@ class LedgerAccessibilityService : AccessibilityService() {
 
     private data class RootExtractionResult(
         val paymentScreenText: String?,
-        val paymentHintSample: String?
+        val paymentHintSample: String?,
+        val windowId: Int = AccessibilitySessionTracker.UNSET_WINDOW_ID
     )
 
     private fun extractFromCandidateRoots(pkg: String, event: AccessibilityEvent): RootExtractionResult {
@@ -212,7 +219,7 @@ class LedgerAccessibilityService : AccessibilityService() {
                 if (activeWinId >= 0) seenWindowIds.add(activeWinId)
                 val snapshot = AccessibilityNodeTextExtractor.probeScreenNodes(activeRoot)
                 val matched = AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(snapshot.lines, pkg)
-                if (matched != null) return RootExtractionResult(matched, matched)
+                if (matched != null) return RootExtractionResult(matched, matched, activeWinId)
                 sample = AccessibilityNodeTextExtractor.extractPaymentHintSampleFromLines(snapshot.lines)
             } finally {
                 AccessibilityNodeTextExtractor.recycleSafely(activeRoot)
@@ -233,7 +240,7 @@ class LedgerAccessibilityService : AccessibilityService() {
                 if (winPkg != pkg) continue
                 val snapshot = AccessibilityNodeTextExtractor.probeScreenNodes(winRoot)
                 val matched = AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(snapshot.lines, pkg)
-                if (matched != null) return RootExtractionResult(matched, matched)
+                if (matched != null) return RootExtractionResult(matched, matched, if (rootWinId >= 0) rootWinId else winId)
                 if (sample == null) {
                     sample = AccessibilityNodeTextExtractor.extractPaymentHintSampleFromLines(snapshot.lines)
                 }
@@ -252,7 +259,7 @@ class LedgerAccessibilityService : AccessibilityService() {
                 if (!alreadyScanned && srcPkg == pkg) {
                     val snapshot = AccessibilityNodeTextExtractor.probeScreenNodes(srcNode)
                     val matched = AccessibilityNodeTextExtractor.extractPaymentScreenTextFromLines(snapshot.lines, pkg)
-                    if (matched != null) return RootExtractionResult(matched, matched)
+                    if (matched != null) return RootExtractionResult(matched, matched, srcWinId)
                     if (sample == null) {
                         sample = AccessibilityNodeTextExtractor.extractPaymentHintSampleFromLines(snapshot.lines)
                     }
